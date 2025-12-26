@@ -1,7 +1,7 @@
 ;boot.asm:the bootloader to boot are operating system with grub
 [bits 32] ;we are in 32 bit
 global start ;start's the operating system:we call it in the linker script
-extern _kernel_main ;this is in are .cpp file and it is the main function of are kernel
+extern kernel_main ;this is in are .cpp file and it is the main function of are kernel
 ;do not modify these lines(these are needed by grub)!
 section .mbHeader
 
@@ -22,4 +22,4 @@ MultiBootHeader:
 ;you can modify these
 start:
 push ebx ;this is optional and load's the grub structure
-call _kernel_main
+call kernel_main
