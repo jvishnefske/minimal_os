@@ -42,7 +42,7 @@ void kPrint(const char *text)
     }
 }
 
-void kernel_main()
+extern "C" void kernel_main()
 {
     kPrint("welcome to minimal-os 0.0");
     for(;;);
