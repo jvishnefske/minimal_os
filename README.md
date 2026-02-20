@@ -128,6 +128,7 @@ The server sends the current telemetry data and closes the connection.
 | `version` | Show OS version |
 | `reboot` | Reboot the system |
 | `poweroff` | Shut down the system |
+| `echo <..>` | Echo back arguments |
 
 ## Project Structure
 
@@ -136,8 +137,9 @@ minimal-os/
 ├── Makefile              # Build system
 ├── README.md             # This file
 ├── design.md             # Design document
-├── config.txt            # Raspberry Pi boot configuration
-├── cmdline.txt           # Kernel command line parameters
+├── boot/
+│   ├── config.txt        # Raspberry Pi boot configuration
+│   └── cmdline.txt       # Kernel command line parameters
 ├── init/                 # Rust init binary
 │   ├── Cargo.toml        # Rust package manifest
 │   ├── .cargo/
@@ -148,7 +150,7 @@ minimal-os/
 │       ├── console.rs    # Console task (tty I/O)
 │       ├── net.rs        # Networking (TCP servers)
 │       ├── telemetry.rs  # System telemetry collection
-│       └── cmd.rs        # Command parsing and dispatch
+│       └── command.rs    # Command parsing and dispatch
 ├── build/                # Build output (generated)
 │   ├── initrd.img        # Compressed CPIO initrd
 │   ├── boot/             # Boot partition contents

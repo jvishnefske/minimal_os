@@ -13,10 +13,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install dependencies
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+
+      - name: Install cross-compilation toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y nasm gcc-multilib g++-multilib
+          sudo apt-get install -y gcc-aarch64-linux-gnu
 
-      - name: Build kernel
-        run: make build
+      - name: Build init binary
+        run: make init
+
+      - name: Create initrd
+        run: make initrd
