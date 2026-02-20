@@ -11,15 +11,95 @@ use embassy_executor::Executor;
 use static_cell::StaticCell;
 
 // ---------------------------------------------------------------------------
-// Entry point (PID 1)
+// Filesystem mounting
+// ---------------------------------------------------------------------------
+
+/// Create a directory at `path` (null-terminated) using the mkdirat syscall.
+/// Errors are silently ignored (the directory may already exist).
+fn mkdirat(path: *const u8, mode: u32) {
+    const SYS_MKDIRAT: usize = 34;
+    unsafe {
+        syscall::syscall3(SYS_MKDIRAT, syscall::AT_FDCWD as usize, path as usize, mode as usize);
+    }
+}
+
+/// Mount essential virtual filesystems required by a Linux userspace.
+///
+/// Mounts:
+/// - `proc`     on `/proc`
+/// - `sysfs`    on `/sys`
+/// - `devtmpfs` on `/dev`
+///
+/// Mount points are created if they do not already exist. Errors from both
+/// mkdir and mount are silently ignored -- some filesystems may already be
+/// mounted by the kernel before init runs.
+fn mount_filesystems() {
+    // Ensure mount points exist (ignore errors if they already do).
+    mkdirat(b"/proc\0".as_ptr(), 0o755);
+    mkdirat(b"/sys\0".as_ptr(), 0o755);
+    mkdirat(b"/dev\0".as_ptr(), 0o755);
+
+    // Mount proc on /proc
+    syscall::mount(
+        b"proc\0".as_ptr(),
+        b"/proc\0".as_ptr(),
+        b"proc\0".as_ptr(),
+        syscall::MS_NOSUID | syscall::MS_NODEV | syscall::MS_NOEXEC,
+        core::ptr::null(),
+    );
+
+    // Mount sysfs on /sys
+    syscall::mount(
+        b"sysfs\0".as_ptr(),
+        b"/sys\0".as_ptr(),
+        b"sysfs\0".as_ptr(),
+        syscall::MS_NOSUID | syscall::MS_NODEV | syscall::MS_NOEXEC,
+        core::ptr::null(),
+    );
+
+    // Mount devtmpfs on /dev
+    syscall::mount(
+        b"devtmpfs\0".as_ptr(),
+        b"/dev\0".as_ptr(),
+        b"devtmpfs\0".as_ptr(),
+        syscall::MS_NOSUID,
+        core::ptr::null(),
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Embassy async tasks
+// ---------------------------------------------------------------------------
+
+#[embassy_executor::task]
+async fn console_task() {
+    // Run the interactive console prompt.
+    // This blocks in a loop reading from stdin.
+    console::run_console_prompt();
+}
+
+#[embassy_executor::task]
+async fn command_server_task() {
+    // Run TCP command server on port 5555.
+    net::run_command_server(5555);
+}
+
+#[embassy_executor::task]
+async fn telemetry_server_task() {
+    // Run TCP telemetry server on port 5556.
+    net::run_telemetry_server(5556);
+}
+
+// ---------------------------------------------------------------------------
+// Entry point
 // ---------------------------------------------------------------------------
 
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
-    // 1. Mount essential virtual filesystems
+    // 1. Mount essential filesystems
     mount_filesystems();
 
-    // 2. Initialize console (open /dev/console, set up fd 0/1/2)
+    // 2. Initialize console
     console::init();
 
     // 3. Print boot banner
@@ -27,7 +107,7 @@ pub extern "C" fn _start() -> ! {
     kprintln!("  minimal-os 0.1.0 (aarch64)");
     kprintln!("  Raspberry Pi Init System");
     kprintln!("===================================");
-    kprintln!();
+    kprintln!("");
 
     // 4. Initialize networking
     kprint!("Initializing network... ");
@@ -36,7 +116,7 @@ pub extern "C" fn _start() -> ! {
         Err(e) => kprintln!("failed ({})", e),
     }
 
-    // 5. Start Embassy executor with async tasks
+    // 5. Start Embassy executor with tasks
     static EXECUTOR: StaticCell<Executor> = StaticCell::new();
     let executor = EXECUTOR.init(Executor::new());
     executor.run(|spawner| {
@@ -47,82 +127,15 @@ pub extern "C" fn _start() -> ! {
 }
 
 // ---------------------------------------------------------------------------
-// Filesystem mounting
-// ---------------------------------------------------------------------------
-
-/// Mount /proc, /sys, and /dev so that telemetry and device access work.
-fn mount_filesystems() {
-    // Create mount points (best effort — they may already exist in the initrd).
-    mkdirat(b"/proc\0");
-    mkdirat(b"/sys\0");
-    mkdirat(b"/dev\0");
-
-    // mount -t proc proc /proc
-    syscall::mount(
-        b"proc\0".as_ptr(),
-        b"/proc\0".as_ptr(),
-        b"proc\0".as_ptr(),
-        syscall::MS_NOSUID | syscall::MS_NODEV | syscall::MS_NOEXEC,
-        core::ptr::null(),
-    );
-
-    // mount -t sysfs sysfs /sys
-    syscall::mount(
-        b"sysfs\0".as_ptr(),
-        b"/sys\0".as_ptr(),
-        b"sysfs\0".as_ptr(),
-        syscall::MS_NOSUID | syscall::MS_NODEV | syscall::MS_NOEXEC,
-        core::ptr::null(),
-    );
-
-    // mount -t devtmpfs devtmpfs /dev
-    syscall::mount(
-        b"devtmpfs\0".as_ptr(),
-        b"/dev\0".as_ptr(),
-        b"devtmpfs\0".as_ptr(),
-        syscall::MS_NOSUID,
-        core::ptr::null(),
-    );
-}
-
-/// Create a directory (best effort, ignore errors).
-fn mkdirat(path: *const u8) {
-    // SYS_MKDIRAT = 34 on aarch64
-    unsafe {
-        syscall::syscall3(34, syscall::AT_FDCWD as usize, path as usize, 0o755);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Embassy async tasks
-// ---------------------------------------------------------------------------
-
-#[embassy_executor::task]
-async fn console_task() {
-    console::run_console_prompt();
-}
-
-#[embassy_executor::task]
-async fn command_server_task() {
-    net::run_command_server(5555);
-}
-
-#[embassy_executor::task]
-async fn telemetry_server_task() {
-    net::run_telemetry_server(5556);
-}
-
-// ---------------------------------------------------------------------------
 // Panic handler
 // ---------------------------------------------------------------------------
 
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
-    kprintln!();
-    kprintln!("!!! KERNEL PANIC !!!");
+    kprintln!("\n!!! KERNEL PANIC !!!");
     kprintln!("{}", info);
+    // Halt -- wait-for-event in a loop (low power on aarch64).
     loop {
-        // Low-power wait on aarch64 — halts the core until an event.
         unsafe { core::arch::asm!("wfe") };
     }
 }

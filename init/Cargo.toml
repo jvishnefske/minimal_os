@@ -8,7 +8,7 @@ embassy-executor = { version = "0.9", default-features = false, features = ["arc
 static_cell = { version = "2", default-features = false }
 
 [profile.release]
-opt-level = "z"
+opt-level = "z"     # optimize for size
 lto = true
 codegen-units = 1
 panic = "abort"
