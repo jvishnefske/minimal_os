@@ -1,0 +1,28 @@
+# minimal-os Raspberry Pi Boot Configuration
+
+# 64-bit mode
+arm_64bit=1
+
+# Use kernel8.img
+kernel=kernel8.img
+
+# Load initrd after the kernel
+initramfs initrd.img followkernel
+
+# Enable UART for serial console
+enable_uart=1
+
+# Disable Bluetooth to free up UART (RPi 3/4)
+dtoverlay=disable-bt
+
+# GPU memory (minimum, we don't need GPU)
+gpu_mem=16
+
+# Disable splash screen
+disable_splash=1
+
+# Don't wait for HDMI
+hdmi_force_hotplug=0
+
+# Boot delay (seconds)
+boot_delay=0

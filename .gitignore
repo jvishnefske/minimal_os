@@ -1,4 +1,19 @@
-
+# IDE
 .idea/
 CMakeLists.txt
 cmake-build-debug/
+.vscode/
+
+# Rust build
+init/target/
+**/*.rs.bk
+
+# Build artifacts
+build/
+firmware/
+*.img
+*.iso
+
+# OS files
+.DS_Store
+Thumbs.db

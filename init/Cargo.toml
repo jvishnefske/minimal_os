@@ -1,0 +1,18 @@
+[package]
+name = "minimal-os-init"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+embassy-executor = { version = "0.9", default-features = false, features = ["arch-spin", "executor-thread"] }
+static_cell = { version = "2", default-features = false }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.dev]
+panic = "abort"
