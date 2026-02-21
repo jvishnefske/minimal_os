@@ -65,7 +65,7 @@ initrd: init
 	@echo "Creating initrd.img..."
 	@cd $(BUILD_DIR)/initrd-root && \
 		find . | cpio -o -H newc 2>/dev/null | gzip > ../initrd.img
-	@echo "initrd.img created ($(shell wc -c < $(BUILD_DIR)/initrd.img 2>/dev/null || echo '?') bytes)"
+	@echo "initrd.img created ($$(wc -c < $(BUILD_DIR)/initrd.img 2>/dev/null || echo '?') bytes)"
 
 # Assemble the boot directory with all files
 boot-files: firmware initrd
