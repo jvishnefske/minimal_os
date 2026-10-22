@@ -20,3 +20,23 @@ jobs:
 
       - name: Build kernel
         run: make build
+
+  # No coverage job: the kernel is freestanding (-ffreestanding -nostdlib,
+  # 32-bit, VGA MMIO) and the repo has no host-runnable unit tests, so there
+  # is nothing gcov could measure yet.
+  lint:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-format clang-tidy
+
+      - name: clang-format
+        run: make format-check
+
+      - name: clang-tidy
+        run: make tidy

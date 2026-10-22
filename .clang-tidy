@@ -1,0 +1,14 @@
+---
+# Conservative starting set: passes on the current code. Widen over time.
+# performance-enum-size is off: the VGA colour enum is used in arithmetic,
+# not stored, so narrowing its base type buys nothing.
+Checks: >
+  -*,
+  clang-analyzer-*,
+  bugprone-*,
+  performance-*,
+  -performance-enum-size,
+  portability-*
+WarningsAsErrors: '*'
+HeaderFilterRegex: ''
+...

@@ -1,0 +1,7 @@
+---
+# Close to the existing hand-written style: 4-space indent, attached braces.
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 120
+SortIncludes: Never
+...
