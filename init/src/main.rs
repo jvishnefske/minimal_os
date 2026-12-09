@@ -6,6 +6,7 @@ mod console;
 mod net;
 mod command;
 mod telemetry;
+mod rt;
 
 use embassy_executor::Executor;
 use static_cell::StaticCell;
