@@ -37,4 +37,6 @@ pub mod task;
 pub mod tty;
 
 #[cfg(test)]
+mod tests;
+#[cfg(test)]
 pub mod testutil;

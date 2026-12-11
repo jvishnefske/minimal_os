@@ -148,7 +148,7 @@ pub mod build {
         st.extend_from_slice(&BEGIN_NODE.to_be_bytes());
         st.extend_from_slice(n.name.as_bytes());
         st.push(0);
-        while st.len() % 4 != 0 {
+        while !st.len().is_multiple_of(4) {
             st.push(0);
         }
         for (name, value) in &n.props {
@@ -158,7 +158,7 @@ pub mod build {
             strings.extend_from_slice(name.as_bytes());
             strings.push(0);
             st.extend_from_slice(value);
-            while st.len() % 4 != 0 {
+            while !st.len().is_multiple_of(4) {
                 st.push(0);
             }
         }

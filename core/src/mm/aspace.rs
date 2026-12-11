@@ -129,7 +129,7 @@ impl AddressSpace {
     }
 
     fn check_range(start: u64, len: u64) -> KResult<u64> {
-        if start % PAGE != 0 || len == 0 {
+        if !start.is_multiple_of(PAGE) || len == 0 {
             return Err(Errno::EINVAL);
         }
         let end = start.checked_add(page_up(len)).ok_or(Errno::ENOMEM)?;
@@ -207,7 +207,7 @@ impl AddressSpace {
     /// be mapped (`ENOMEM` otherwise, as on Linux).
     pub fn protect(&mut self, mm: &mut Mm, start: u64, len: u64, prot: Prot) -> KResult<()> {
         if len == 0 {
-            return if start % PAGE == 0 { Ok(()) } else { Err(Errno::EINVAL) };
+            return if start.is_multiple_of(PAGE) { Ok(()) } else { Err(Errno::EINVAL) };
         }
         let end = Self::check_range(start, len)?;
         let mut at = start;

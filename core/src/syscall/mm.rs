@@ -11,7 +11,8 @@ use crate::task::{FileKind, Pid};
 impl<H: Hal> Kernel<H> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn sys_mmap(&mut self, tid: Pid, addr: u64, len: u64, prot: u64, flags: u64, fd: i32, off: u64) -> SysResult {
-        if len == 0 || off % PAGE != 0 {
+        // exactly one of MAP_SHARED (1), MAP_PRIVATE (2), MAP_SHARED_VALIDATE (3)
+        if len == 0 || !off.is_multiple_of(PAGE) || flags & 3 == 0 {
             return Err(Errno::EINVAL.into());
         }
         let shared = flags & 3 == abi::MAP_SHARED || flags & 3 == 3;
@@ -36,7 +37,7 @@ impl<H: Hal> Kernel<H> {
             }
         };
         let fixed = if flags & (abi::MAP_FIXED | abi::MAP_FIXED_NOREPLACE) != 0 {
-            if addr % PAGE != 0 {
+            if !addr.is_multiple_of(PAGE) {
                 return Err(Errno::EINVAL.into());
             }
             Some(addr)
@@ -78,7 +79,7 @@ impl<H: Hal> Kernel<H> {
     }
 
     pub(crate) fn sys_madvise(&mut self, tid: Pid, addr: u64, len: u64, advice: u64) -> SysResult {
-        if addr % PAGE != 0 {
+        if !addr.is_multiple_of(PAGE) {
             return Err(Errno::EINVAL.into());
         }
         match advice {

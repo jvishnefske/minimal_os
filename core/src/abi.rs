@@ -182,6 +182,8 @@ mod consts {
     pub const ARCH_GET_FS: u64 = 0x1003;
     pub const PR_SET_NAME: u64 = 15;
     pub const PR_GET_NAME: u64 = 16;
+    /// `prctl` option: copy the auxiliary vector out.
+    pub const PR_GET_AUXV: u64 = 0x4155_5856;
 
     pub const RENAME_NOREPLACE: u64 = 1;
     pub const LINUX_REBOOT_MAGIC1: u64 = 0xfee1_dead;

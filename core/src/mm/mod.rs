@@ -23,6 +23,6 @@ pub const fn page_down(a: u64) -> u64 {
 pub const fn page_up(a: u64) -> u64 {
     match a.checked_add(PAGE - 1) {
         Some(v) => v & !(PAGE - 1),
-        None => u64::MAX & !(PAGE - 1),
+        None => !(PAGE - 1),
     }
 }

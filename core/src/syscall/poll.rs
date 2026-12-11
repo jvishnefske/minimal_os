@@ -216,7 +216,7 @@ impl<H: Hal> Kernel<H> {
         }
         let ep = self.ofd_of(tid, epfd)?;
         self.swap_sigmask(tid, sigmask)?;
-        let timeout_ns = (timeout_ms >= 0).then_some(timeout_ms as u64 * 1_000_000);
+        let timeout_ns = (timeout_ms >= 0).then(|| timeout_ms as u64 * 1_000_000);
         let deadline = self.deadline(tid, timeout_ns);
         let Some(FileKind::Epoll(set)) = self.ofds.get(ep).map(|f| &f.kind) else { return Err(Errno::EINVAL.into()) };
         let generation = self.generation;

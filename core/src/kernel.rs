@@ -105,6 +105,9 @@ pub struct Kernel<H: Hal> {
     pub runq: VecDeque<Pid>,
     /// futex wait queues by (address space, address)
     pub futexes: BTreeMap<(usize, u64), VecDeque<Pid>>,
+    /// Threads blocked opening a FIFO: the pipe, whether for reading, and
+    /// the peer's open count when the wait began.
+    pub(crate) fifo_wait: BTreeMap<Pid, (usize, bool, u64)>,
     /// the console terminal
     pub tty: Tty,
     /// Bumped by every event that could unblock a waiting syscall.
@@ -144,6 +147,7 @@ impl<H: Hal> Kernel<H> {
             threads: BTreeMap::new(),
             runq: VecDeque::new(),
             futexes: BTreeMap::new(),
+            fifo_wait: BTreeMap::new(),
             tty: Tty::default(),
             generation: 0,
             shutdown: None,
@@ -250,6 +254,7 @@ impl<H: Hal> Kernel<H> {
                 state: ProcState::Alive,
                 exe: Vec::new(),
                 cmdline: Vec::new(),
+                auxv: Vec::new(),
                 uid: 0,
                 gid: 0,
                 vfork_done: false,
@@ -367,11 +372,13 @@ impl<H: Hal> Kernel<H> {
             FileKind::PipeR(p) => {
                 if let Some(p) = self.pipes.get_mut(*p) {
                     p.readers += 1;
+                    p.r_opens += 1;
                 }
             }
             FileKind::PipeW(p) => {
                 if let Some(p) = self.pipes.get_mut(*p) {
                     p.writers += 1;
+                    p.w_opens += 1;
                 }
             }
             _ => {}
@@ -479,6 +486,7 @@ impl<H: Hal> Kernel<H> {
 
     /// Finish the syscall thread `tid` is in with return value `ret`.
     pub(crate) fn complete(&mut self, tid: Pid, ret: u64) {
+        self.fifo_wait.remove(&tid);
         if let Some(t) = self.threads.get_mut(&tid) {
             t.frame.set_ret(ret);
             t.in_syscall = false;
@@ -650,6 +658,7 @@ impl<H: Hal> Kernel<H> {
     }
 
     fn finish(&mut self, tid: Pid, ret: u64) {
+        self.fifo_wait.remove(&tid);
         if let Some(t) = self.threads.get_mut(&tid) {
             t.frame.set_ret(ret);
             t.in_syscall = false;
@@ -849,6 +858,7 @@ impl<H: Hal> Kernel<H> {
     fn remove_thread(&mut self, tid: Pid) {
         let Some(t) = self.threads.remove(&tid) else { return };
         self.runq.retain(|&x| x != tid);
+        self.fifo_wait.remove(&tid);
         if let State::Blocked(Block::Futex(s, a)) = t.state {
             self.remove_futex_waiter(tid, (s, a));
         }
@@ -960,7 +970,8 @@ impl<H: Hal> Kernel<H> {
             let ino = self.ctx_resolve(tid, cwd, &path, true)?;
             let inode = self.fs.get(ino)?;
             let Kind::File(blob) = &inode.kind else {
-                return Err(if inode.is_dir() { Errno::EISDIR } else { Errno::EACCES });
+                // also for a directory, as on Linux
+                return Err(Errno::EACCES);
             };
             if inode.mode & 0o111 == 0 {
                 return Err(Errno::EACCES);
@@ -1017,7 +1028,7 @@ impl<H: Hal> Kernel<H> {
 
         let mut mm = Mm { mem: &mut self.hal, frames: &mut self.frames };
         let mut space = AddressSpace::new(arch, &mut mm, kernel_root)?;
-        let built = (|| -> KResult<u64> {
+        let built = (|| -> KResult<(u64, Vec<u8>)> {
             let mut top = 0;
             for seg in &image.segments {
                 let start = page_down(seg.vaddr);
@@ -1084,10 +1095,10 @@ impl<H: Hal> Kernel<H> {
             let sp = (sp - words.len() as u64 * 8) & !15;
             let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
             space.write(&mut mm, sp, &bytes)?;
-            Ok(sp)
+            Ok((sp, bytes[bytes.len() - auxv.len() * 16..].to_vec()))
         })();
-        let sp = match built {
-            Ok(sp) => sp,
+        let (sp, auxv) = match built {
+            Ok(v) => v,
             Err(e) => {
                 space.destroy(&mut mm);
                 return Err(e);
@@ -1106,6 +1117,7 @@ impl<H: Hal> Kernel<H> {
         p.threads = vec![tid];
         p.exe = abs;
         p.cmdline = argv;
+        p.auxv = auxv;
         p.vfork_done = true;
         for a in p.actions.iter_mut() {
             // handlers do not survive; ignored signals stay ignored

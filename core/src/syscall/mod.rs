@@ -66,7 +66,7 @@ impl<H: Hal> Kernel<H> {
     /// kernel does not support, and fail with `err`.
     pub(crate) fn unsupported(&mut self, what: &str, key: u64, err: Errno) -> SysErr {
         if self.unknown_logged.insert(0x1_0000_0000 | key) {
-            self.log(&format!("unsupported: {what} ({:#x}): errno {}", key & 0xfff, err.0));
+            self.log(&format!("unsupported: {what} ({:#x}): errno {}", key & 0xffff_ffff, err.0));
         }
         err.into()
     }
@@ -87,6 +87,7 @@ impl<H: Hal> Kernel<H> {
             Sys::Pwritev => self.sys_writev(tid, fd, a[1], a[2], Some(a[3])),
             Sys::Lseek => self.sys_lseek(tid, fd, a[1] as i64, a[2]),
             Sys::Close => self.sys_close(tid, fd),
+            Sys::CloseRange => self.sys_close_range(tid, a[0], a[1], a[2]),
             Sys::Openat => self.sys_openat(tid, fd, a[1], a[2] as u32, a[3] as u32),
             Sys::Open => self.sys_openat(tid, crate::abi::AT_FDCWD, a[0], a[1] as u32, a[2] as u32),
             Sys::Creat => self.sys_openat(tid, crate::abi::AT_FDCWD, a[0], crate::abi::O_CREAT | crate::abi::O_WRONLY | crate::abi::O_TRUNC, a[1] as u32),
@@ -139,6 +140,11 @@ impl<H: Hal> Kernel<H> {
             // these succeed as they do on Linux's tmpfs.
             Sys::Fsync | Sys::Fdatasync => self.ofd_of(tid, fd).map(|_| 0).map_err(Into::into),
             Sys::Sync => Ok(0),
+            // only a signal ends this call (with EINTR)
+            Sys::Pause => self.block(None),
+            // there is no mount table: nothing is ever a mount point that
+            // could be detached (what Linux answers for such a path)
+            Sys::Umount2 => self.ustr(tid, a[0]).map_err(SysErr::from).and(Err(Errno::EINVAL.into())),
             // Advice only; ignoring it is allowed.
             Sys::Fadvise64 => self.ofd_of(tid, fd).map(|_| 0).map_err(Into::into),
             Sys::Statfs => self.sys_statfs(tid, Some(a[0]), fd, a[1]),
@@ -149,7 +155,7 @@ impl<H: Hal> Kernel<H> {
             // for a filesystem without xattr support
             Sys::Getxattr | Sys::Lgetxattr | Sys::Fgetxattr | Sys::Listxattr | Sys::Llistxattr | Sys::Flistxattr => Err(Errno::EOPNOTSUPP.into()),
             Sys::Sendfile => self.sys_sendfile(tid, fd, a[1] as i32, a[2], a[3]),
-            Sys::CopyFileRange => self.sys_copy_file_range(tid, fd, a[1], a[2] as i32, a[3], a[4], a[5]),
+            Sys::CopyFileRange => self.sys_copy_file_range(tid, (fd, a[1]), (a[2] as i32, a[3]), a[4], a[5]),
             Sys::Splice => self.sys_splice(tid, fd, a[1], a[2] as i32, a[3], a[4]),
             Sys::Mount => self.sys_mount(tid, a[1], a[2], a[3]),
             // ---- readiness ----
@@ -233,7 +239,7 @@ impl<H: Hal> Kernel<H> {
             }
             Sys::SchedGetaffinity => self.sys_sched_getaffinity(tid, a[1], a[2]),
             Sys::SchedSetaffinity => self.sys_sched_setaffinity(tid, a[1], a[2]),
-            Sys::Prctl => self.sys_prctl(tid, a[0], a[1]),
+            Sys::Prctl => self.sys_prctl(tid, a[0], a[1], a[2]),
             Sys::ArchPrctl => self.sys_arch_prctl(tid, a[0], a[1]),
             Sys::Prlimit64 => self.sys_prlimit64(tid, a[1], a[2], a[3]),
             Sys::Getrlimit => self.sys_prlimit64(tid, a[0], 0, a[1]),

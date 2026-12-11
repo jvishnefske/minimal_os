@@ -111,11 +111,11 @@ pub fn append(out: &mut alloc::vec::Vec<u8>, ino: u32, name: &str, mode: u32, da
     out.extend_from_slice(header.as_bytes());
     out.extend_from_slice(name.as_bytes());
     out.push(0);
-    while out.len() % 4 != 0 {
+    while !out.len().is_multiple_of(4) {
         out.push(0);
     }
     out.extend_from_slice(data);
-    while out.len() % 4 != 0 {
+    while !out.len().is_multiple_of(4) {
         out.push(0);
     }
 }
@@ -123,7 +123,7 @@ pub fn append(out: &mut alloc::vec::Vec<u8>, ino: u32, name: &str, mode: u32, da
 /// Terminate an archive built with [`append`].
 pub fn finish(out: &mut alloc::vec::Vec<u8>) {
     append(out, 0, "TRAILER!!!", 0, &[]);
-    while out.len() % 512 != 0 {
+    while !out.len().is_multiple_of(512) {
         out.push(0);
     }
 }

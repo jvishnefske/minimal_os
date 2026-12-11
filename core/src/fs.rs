@@ -64,6 +64,8 @@ pub enum ProcNode {
     Exe,
     /// `/proc/self/cmdline`
     Cmdline,
+    /// `/proc/self/auxv`
+    Auxv,
     /// `/proc/self/status`
     Status,
     /// `/proc/self/stat`
@@ -286,7 +288,9 @@ impl Tmpfs {
             }
             let next = next.ok_or(Errno::ENOENT)?;
             if last {
-                if must_dir && !self.get(next)?.is_dir() {
+                let n = self.get(next)?;
+                // /proc/self/fd is a directory whose entries exist only per process
+                if must_dir && !n.is_dir() && !matches!(n.kind, Kind::Proc(ProcNode::FdDir)) {
                     return Err(Errno::ENOTDIR);
                 }
                 return Ok(next);
@@ -311,7 +315,9 @@ impl Tmpfs {
             return Err(Errno::ENAMETOOLONG);
         }
         let parent = self.resolve(ctx, start, dir, true)?;
-        if !self.get(parent)?.is_dir() {
+        let p = self.get(parent)?;
+        // /proc/self/fd is a directory whose entries exist only per process
+        if !p.is_dir() && !matches!(p.kind, Kind::Proc(ProcNode::FdDir)) {
             return Err(Errno::ENOTDIR);
         }
         Ok((parent, name.to_vec(), trailing))
@@ -482,8 +488,9 @@ impl Tmpfs {
             return Err(Errno::EINVAL);
         }
         match self.lookup(new_dir, new_name) {
-            Ok(existing) if existing == ino => return Ok(()),
             Ok(_) if noreplace => return Err(Errno::EEXIST),
+            // two names of one file: nothing to do, both stay
+            Ok(existing) if existing == ino => return Ok(()),
             Ok(existing) => {
                 let target_dir = self.get(existing)?.is_dir();
                 match (moving_dir, target_dir) {
@@ -703,6 +710,7 @@ impl Tmpfs {
             (&b"maps"[..], ProcNode::Maps),
             (b"exe", ProcNode::Exe),
             (b"cmdline", ProcNode::Cmdline),
+            (b"auxv", ProcNode::Auxv),
             (b"status", ProcNode::Status),
             (b"stat", ProcNode::Stat),
             (b"mounts", ProcNode::Mounts),
@@ -891,7 +899,7 @@ mod tests {
         assert_eq!(fs.rename(a, b"x", a, b"other", true), Err(Errno::EEXIST));
         // a directory moves with its contents and its `..` follows
         fs.rename(a, b"b", ROOT, b"top", false).unwrap();
-        assert_eq!(r(&fs, "/top/c/moved.txt").is_ok(), true);
+        assert!(r(&fs, "/top/c/moved.txt").is_ok());
         assert_eq!(fs.lookup(b, b".."), Ok(ROOT));
         assert_eq!(fs.dir_path(r(&fs, "/top/c").unwrap()).unwrap(), b"/top/c");
         // not into itself, not over a mismatched type
@@ -967,7 +975,7 @@ mod tests {
         let mut fs = tree();
         let c = r(&fs, "/a/b/c").unwrap();
         assert_eq!(fs.mkdir_all(b"/a/dirlink/new/deeper").map(|i| fs.dir_path(i).unwrap()), Ok(b"/a/b/c/new/deeper".to_vec()));
-        assert_eq!(fs.lookup(c, b"new").is_ok(), true);
+        assert!(fs.lookup(c, b"new").is_ok());
         assert_eq!(fs.mkdir_all(b"/a/hello.txt/x"), Err(Errno::ENOTDIR));
         let d = fs.mkdir(ROOT, b"gone", 0o755).unwrap();
         fs.open_ref(d);

@@ -254,6 +254,8 @@ pub struct Process {
     pub exe: Vec<u8>,
     /// `argv`
     pub cmdline: Vec<Vec<u8>>,
+    /// the auxiliary vector it was started with (`/proc/self/auxv`)
+    pub auxv: Vec<u8>,
     /// real and effective user id (stored, not enforced)
     pub uid: u32,
     /// real and effective group id
@@ -270,12 +272,10 @@ pub fn status_exited(code: i32) -> i32 {
     (code & 0xff) << 8
 }
 
-/// Wait status of death by signal.
+/// Wait status of death by signal. The "core dumped" bit (0x80) is never
+/// set: this kernel writes no core files.
 pub fn status_signaled(sig: i32) -> i32 {
-    match default_action(sig) {
-        DefaultAction::Core => sig | 0x80,
-        _ => sig,
-    }
+    sig & 0x7f
 }
 
 #[cfg(test)]
@@ -305,7 +305,7 @@ mod tests {
         assert_eq!(default_action(abi::SIGTERM), DefaultAction::Terminate);
         assert_eq!(status_exited(7), 0x700);
         assert_eq!(status_signaled(abi::SIGKILL), 9);
-        assert_eq!(status_signaled(abi::SIGABRT), 6 | 0x80);
+        assert_eq!(status_signaled(abi::SIGABRT), 6);
         assert_ne!(UNBLOCKABLE & sigbit(abi::SIGKILL), 0);
     }
 

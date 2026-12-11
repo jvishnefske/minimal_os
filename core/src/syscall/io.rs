@@ -243,6 +243,31 @@ impl<H: Hal> Kernel<H> {
         Ok(0)
     }
 
+    /// `close_range(first, last, flags)`: close, or with `CLOSE_RANGE_CLOEXEC`
+    /// mark close-on-exec, every open descriptor in the range.
+    pub(crate) fn sys_close_range(&mut self, tid: Pid, first: u64, last: u64, flags: u64) -> SysResult {
+        const CLOSE_RANGE_CLOEXEC: u64 = 4;
+        // CLOSE_RANGE_UNSHARE (2) would need a private descriptor table first
+        if first > last || flags & !CLOSE_RANGE_CLOEXEC != 0 {
+            return Err(Errno::EINVAL.into());
+        }
+        let files = self.proc_of(tid)?.files;
+        let table = self.fdtables.get_mut(files).ok_or(Errno::EBADF)?;
+        let in_range = |fd: &i32| (*fd as u64) >= first && (*fd as u64) <= last;
+        if flags & CLOSE_RANGE_CLOEXEC != 0 {
+            for (_, e) in table.fds.iter_mut().filter(|(fd, _)| in_range(fd)) {
+                e.1 = true;
+            }
+            return Ok(0);
+        }
+        let fds: Vec<i32> = table.fds.keys().copied().filter(in_range).collect();
+        let closed: Vec<usize> = fds.iter().filter_map(|fd| table.fds.remove(fd)).map(|e| e.0).collect();
+        for ofd in closed {
+            self.release_ofd(ofd);
+        }
+        Ok(0)
+    }
+
     /// `dup` (no target), `dup2` (`same_ok`) and `dup3`.
     pub(crate) fn sys_dup(&mut self, tid: Pid, fd: i32, target: Option<(i32, bool)>, cloexec: bool) -> SysResult {
         let ofd = self.ofd_of(tid, fd)?;
@@ -299,16 +324,17 @@ impl<H: Hal> Kernel<H> {
                 f.flags = (f.flags & !settable) | (arg as u32 & settable);
                 Ok(0)
             }
-            // F_GETPIPE_SZ; the size is fixed
-            1032 if matches!(self.ofds.get(ofd).map(|f| &f.kind), Some(FileKind::PipeR(_) | FileKind::PipeW(_))) => Ok(crate::pipe::PIPE_CAP as u64),
-            // F_SETPIPE_SZ: Linux rounds the request up and answers with the
-            // real capacity; here that is always the fixed one
-            1031 if matches!(self.ofds.get(ofd).map(|f| &f.kind), Some(FileKind::PipeR(_) | FileKind::PipeW(_))) => {
-                if arg as usize <= crate::pipe::PIPE_CAP {
-                    Ok(crate::pipe::PIPE_CAP as u64)
-                } else {
-                    Err(Errno::ENOMEM.into())
+            // F_SETPIPE_SZ and F_GETPIPE_SZ. The capacity is fixed: Linux
+            // rounds a request up and answers with the real capacity, which
+            // here is always the same. Not a pipe: EBADF, as on Linux.
+            1031 | 1032 => {
+                if !matches!(self.ofds.get(ofd).map(|f| &f.kind), Some(FileKind::PipeR(_) | FileKind::PipeW(_))) {
+                    return Err(Errno::EBADF.into());
                 }
+                if cmd == 1031 && arg as usize > crate::pipe::PIPE_CAP {
+                    return Err(Errno::ENOMEM.into());
+                }
+                Ok(crate::pipe::PIPE_CAP as u64)
             }
             _ => Err(self.unsupported("fcntl command", 0x1000 + cmd, Errno::EINVAL)),
         }
@@ -454,7 +480,8 @@ impl<H: Hal> Kernel<H> {
         Ok(n as u64)
     }
 
-    pub(crate) fn sys_copy_file_range(&mut self, tid: Pid, in_fd: i32, in_off: u64, out_fd: i32, out_off: u64, len: u64, flags: u64) -> SysResult {
+    /// `copy_file_range`: each end is `(fd, pointer to an offset or 0)`.
+    pub(crate) fn sys_copy_file_range(&mut self, tid: Pid, (in_fd, in_off): (i32, u64), (out_fd, out_off): (i32, u64), len: u64, flags: u64) -> SysResult {
         let (src, dst) = (self.ofd_of(tid, in_fd)?, self.ofd_of(tid, out_fd)?);
         let is_file = |k: &Self, o: usize| matches!(k.ofds.get(o).map(|f| &f.kind), Some(FileKind::File(_)));
         if flags != 0 || !is_file(self, src) || !is_file(self, dst) {
