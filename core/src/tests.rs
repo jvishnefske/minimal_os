@@ -18,6 +18,7 @@ use crate::task::{Pid, State};
 use crate::testutil::FakeHal;
 
 mod files;
+mod net;
 mod procs;
 mod signals;
 

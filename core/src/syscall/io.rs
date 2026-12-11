@@ -77,7 +77,21 @@ impl<H: Hal> Kernel<H> {
                 self.generation += 1;
                 return Ok(v.to_le_bytes().to_vec());
             }
-            FileKind::Socket(_) => return Err(Errno::ENOTCONN.into()),
+            FileKind::Socket(s) => {
+                let s = *s;
+                let got = if self.socks.get(s)?.ty == crate::sock::Ty::Stream {
+                    self.socks.recv_stream(s, max, false, false)?
+                } else {
+                    self.socks.recv_dgram(s, max, false)?.map(|d| d.data)
+                };
+                match got {
+                    Some(d) => {
+                        self.generation += 1;
+                        d
+                    }
+                    None => return wait(self),
+                }
+            }
             FileKind::PipeW(_) | FileKind::Path(_) | FileKind::Epoll(_) => return Err(Errno::EBADF.into()),
         };
         if offset.is_none()
@@ -144,7 +158,10 @@ impl<H: Hal> Kernel<H> {
                 self.generation += 1;
                 Ok(8)
             }
-            FileKind::Socket(_) => Err(Errno::ENOTCONN.into()),
+            FileKind::Socket(s) => {
+                let s = *s;
+                self.sock_send(tid, ofd, s, data, None, 0)
+            }
             FileKind::Snapshot(_) => Err(Errno::EACCES.into()),
             FileKind::Dir(_) | FileKind::PipeR(_) | FileKind::Path(_) | FileKind::Epoll(_) => Err(Errno::EBADF.into()),
         }
@@ -157,7 +174,15 @@ impl<H: Hal> Kernel<H> {
             let probe = self.uread(tid, buf, 1)?;
             self.uwrite(tid, buf, &probe)?;
         }
-        let data = self.do_read(ofd, len as usize, off)?;
+        let data = match self.ofds.get(ofd).map(|f| &f.kind) {
+            // through the socket path, so that SO_RCVTIMEO applies
+            Some(FileKind::Socket(s)) if off.is_none() => {
+                let s = *s;
+                self.sock_recv(tid, ofd, s, (len as usize).min(IO_MAX), 0)?.data
+            }
+            Some(FileKind::Socket(_)) => return Err(Errno::ESPIPE.into()),
+            _ => self.do_read(ofd, len as usize, off)?,
+        };
         self.uwrite(tid, buf, &data)?;
         Ok(data.len() as u64)
     }
@@ -168,7 +193,7 @@ impl<H: Hal> Kernel<H> {
         Ok(self.do_write(tid, ofd, &data, off)? as u64)
     }
 
-    fn iovecs(&mut self, tid: Pid, iov: u64, cnt: u64) -> KResult<Vec<(u64, usize)>> {
+    pub(crate) fn iovecs(&mut self, tid: Pid, iov: u64, cnt: u64) -> KResult<Vec<(u64, usize)>> {
         if cnt > 1024 {
             return Err(Errno::EINVAL);
         }
@@ -400,6 +425,10 @@ impl<H: Hal> Kernel<H> {
             _ => {}
         }
         let kind = &self.ofds.get(ofd).ok_or(Errno::EBADF)?.kind;
+        if let FileKind::Socket(s) = kind {
+            let s = *s;
+            return self.sock_ioctl(tid, s, req, arg);
+        }
         if let (abi::FIONREAD, FileKind::PipeR(p)) = (req, kind) {
             let n = self.pipes.get(*p).map_or(0, |p| p.len()) as u32;
             self.uwrite(tid, arg, &n.to_le_bytes())?;

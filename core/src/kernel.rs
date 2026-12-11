@@ -413,7 +413,11 @@ impl<H: Hal> Kernel<H> {
                     self.pipes.release(p);
                 }
             }
-            FileKind::Socket(s) => self.socks.close(s),
+            FileKind::Socket(s) => {
+                self.socks.close(s);
+                // the peer may be waiting for exactly this
+                self.generation += 1;
+            }
             _ => {}
         }
         // forget the description in every epoll set that watched it
@@ -949,12 +953,23 @@ impl<H: Hal> Kernel<H> {
 
     // ---- program loading ----
 
+    /// What `/proc/self/fd/N` says about open file `ofd`: the current
+    /// canonical path of a file or directory (marked once it is unlinked),
+    /// the name it was opened by for everything else.
+    pub(crate) fn ofd_path(&self, ofd: usize) -> Option<Vec<u8>> {
+        let o = self.ofds.get(ofd)?;
+        match o.kind {
+            FileKind::File(i) | FileKind::Dir(i) | FileKind::Path(i) => Some(self.fs.path_of(i).unwrap_or_else(|| [&o.path[..], b" (deleted)"].concat())),
+            _ => Some(o.path.clone()),
+        }
+    }
+
     pub(crate) fn ctx_resolve(&self, tid: Pid, dir: Ino, path: &[u8], follow: bool) -> KResult<Ino> {
         let p = self.proc_of(tid)?;
         let files = p.files;
         let fd_path = |fd: u32| {
             let ofd = self.fdtables.get(files)?.fds.get(&(fd as i32))?.0;
-            self.ofds.get(ofd).map(|o| o.path.clone())
+            self.ofd_path(ofd)
         };
         let ctx = Ctx { cwd: p.cwd, exe: &p.exe, fd_path: &fd_path };
         self.fs.resolve(&ctx, dir, path, follow)

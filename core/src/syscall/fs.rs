@@ -38,19 +38,19 @@ impl<H: Hal> Kernel<H> {
     }
 
     /// Resolve `path` relative to `dirfd`.
-    fn resolve_at(&mut self, tid: Pid, dirfd: i32, path: &[u8], follow: bool) -> KResult<Ino> {
+    pub(crate) fn resolve_at(&mut self, tid: Pid, dirfd: i32, path: &[u8], follow: bool) -> KResult<Ino> {
         let start = if path.first() == Some(&b'/') { crate::fs::ROOT } else { self.start_dir(tid, dirfd)? };
         self.ctx_resolve(tid, start, path, follow)
     }
 
     /// Resolve the parent directory of `path` and its last component.
-    fn parent_at(&mut self, tid: Pid, dirfd: i32, path: &[u8]) -> KResult<(Ino, Vec<u8>, bool)> {
+    pub(crate) fn parent_at(&mut self, tid: Pid, dirfd: i32, path: &[u8]) -> KResult<(Ino, Vec<u8>, bool)> {
         let start = if path.first() == Some(&b'/') { crate::fs::ROOT } else { self.start_dir(tid, dirfd)? };
         let p = self.proc_of(tid)?;
         let files = p.files;
         let fd_path = |fd: u32| {
             let ofd = self.fdtables.get(files)?.fds.get(&(fd as i32))?.0;
-            self.ofds.get(ofd).map(|o| o.path.clone())
+            self.ofd_path(ofd)
         };
         let ctx = Ctx { cwd: p.cwd, exe: &p.exe, fd_path: &fd_path };
         self.fs.resolve_parent(&ctx, start, path)
@@ -285,7 +285,7 @@ impl<H: Hal> Kernel<H> {
             if !is_fd_dir {
                 return None;
             }
-            self.ofds.get(self.ofd_of(tid, fd).ok()?).map(|o| o.path.clone())
+            self.ofd_path(self.ofd_of(tid, fd).ok()?)
         });
         let target = match fd_link {
             Some(t) => t,

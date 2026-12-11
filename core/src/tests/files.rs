@@ -497,6 +497,19 @@ fn device_and_proc_files<F: TestFrame>() {
     let fd0 = sim.s(1, "/proc/self/fd/0");
     assert_eq!(sim.sys(1, Sys::Readlinkat, &[AT, fd0, buf, 64]), 12);
     assert_eq!(sim.get(1, buf, 12), b"/dev/console");
+    // ... to the canonical path, whatever name the file was opened by
+    let chdir = sim.s(1, "/etc");
+    sim.sys(1, Sys::Chdir, &[chdir]);
+    let via_link = sim.open(1, "../etc/./link", abi::O_PATH, 0);
+    let fdn = sim.s(1, &format!("/proc/self/fd/{via_link}"));
+    assert_eq!(sim.sys(1, Sys::Readlinkat, &[AT, fdn, buf, 64]), 9);
+    assert_eq!(sim.get(1, buf, 9), b"/etc/motd");
+    assert_eq!(sim.slurp(1, &format!("/proc/self/fd/{via_link}")), b"hello, world\n");
+    let gone = sim.open(1, "/tmp/gone", abi::O_CREAT, 0o600);
+    let (g, gn) = (sim.s(1, "/tmp/gone"), sim.s(1, &format!("/proc/self/fd/{gone}")));
+    sim.sys(1, Sys::Unlinkat, &[AT, g, 0]);
+    assert_eq!(sim.sys(1, Sys::Readlinkat, &[AT, gn, buf, 64]), 19);
+    assert_eq!(sim.get(1, buf, 19), b"/tmp/gone (deleted)");
     // mounts: /proc and /dev are there from boot (EBUSY, which init
     // programs ignore), a tmpfs "mounts" on an empty directory, anything
     // else is ENODEV

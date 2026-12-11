@@ -7,6 +7,7 @@
 mod fs;
 mod io;
 mod mm;
+mod net;
 mod poll;
 mod proc;
 mod signal;
@@ -30,7 +31,25 @@ pub(crate) const IO_MAX: usize = 1 << 20;
 pub fn restartable(arch: Arch, nr: u64) -> bool {
     matches!(
         Sys::from_nr(arch, nr),
-        Some(Sys::Read | Sys::Readv | Sys::Write | Sys::Writev | Sys::Wait4 | Sys::Waitid | Sys::Futex | Sys::Openat | Sys::Open | Sys::Flock)
+        Some(
+            Sys::Read
+                | Sys::Readv
+                | Sys::Write
+                | Sys::Writev
+                | Sys::Wait4
+                | Sys::Waitid
+                | Sys::Futex
+                | Sys::Openat
+                | Sys::Open
+                | Sys::Flock
+                | Sys::Accept
+                | Sys::Accept4
+                | Sys::Connect
+                | Sys::Recvfrom
+                | Sys::Recvmsg
+                | Sys::Sendto
+                | Sys::Sendmsg
+        )
     )
 }
 
@@ -98,6 +117,27 @@ impl<H: Hal> Kernel<H> {
             Sys::Pipe2 => self.sys_pipe2(tid, a[0], a[1] as u32),
             Sys::Pipe => self.sys_pipe2(tid, a[0], 0),
             Sys::Ioctl => self.sys_ioctl(tid, fd, a[1], a[2]),
+            // ---- sockets ----
+            Sys::Socket => self.sys_socket(tid, a[0], a[1], a[2]),
+            Sys::Socketpair => self.sys_socketpair(tid, a[0], a[1], a[2], a[3]),
+            Sys::Bind => self.sys_bind(tid, fd, a[1], a[2]),
+            Sys::Listen => self.sys_listen(tid, fd, a[1]),
+            Sys::Accept => self.sys_accept(tid, fd, a[1], a[2], 0),
+            Sys::Accept4 => self.sys_accept(tid, fd, a[1], a[2], a[3]),
+            Sys::Connect => self.sys_connect(tid, fd, a[1], a[2]),
+            Sys::Sendto => self.sys_sendto(tid, fd, a[1], a[2], a[3], (a[4], a[5])),
+            Sys::Recvfrom => self.sys_recvfrom(tid, fd, a[1], a[2], a[3], (a[4], a[5])),
+            Sys::Sendmsg => self.sys_sendmsg(tid, fd, a[1], a[2]),
+            Sys::Recvmsg => self.sys_recvmsg(tid, fd, a[1], a[2]),
+            Sys::Sendmmsg => self.sys_mmsg(tid, fd, a[1], a[2], a[3], true),
+            // the timeout argument bounds waiting for further messages,
+            // which this implementation never does (see sys_mmsg)
+            Sys::Recvmmsg => self.sys_mmsg(tid, fd, a[1], a[2], a[3], false),
+            Sys::Shutdown => self.sys_shutdown(tid, fd, a[1]),
+            Sys::Getsockname => self.sys_getsockname(tid, fd, a[1], a[2], false),
+            Sys::Getpeername => self.sys_getsockname(tid, fd, a[1], a[2], true),
+            Sys::Setsockopt => self.sys_setsockopt(tid, fd, a[1], a[2], a[3], a[4]),
+            Sys::Getsockopt => self.sys_getsockopt(tid, fd, a[1], a[2], a[3], a[4]),
             Sys::Fstat => self.sys_fstat(tid, fd, a[1]),
             Sys::Newfstatat => self.sys_fstatat(tid, fd, a[1], a[2], a[3] as u32),
             Sys::Stat => self.sys_fstatat(tid, crate::abi::AT_FDCWD, a[0], a[1], 0),
