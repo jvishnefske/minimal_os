@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = ["core"]
+# `cargo test` / `cargo clippy` without arguments act on the host-buildable
+# crates; the kernel and the test userland are built per bare-metal target
+# (see the justfile).
+default-members = ["core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/jvishnefske/minimal_os"
+
+[profile.dev]
+panic = "abort"
+opt-level = 1
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+debug = 1
