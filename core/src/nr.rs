@@ -139,6 +139,12 @@ pub enum Sys {
     Getdents64,
     SetTidAddress,
     Fadvise64,
+    Getxattr,
+    Lgetxattr,
+    Fgetxattr,
+    Listxattr,
+    Llistxattr,
+    Flistxattr,
     ClockGettime,
     ClockGetres,
     ClockNanosleep,
@@ -213,7 +219,7 @@ pub enum Sys {
 }
 
 /// `(name, x86_64 number, aarch64 number)`; `-1` where the architecture lacks the call.
-pub const TABLE: [(Sys, &str, i32, i32); 200] = [
+pub const TABLE: [(Sys, &str, i32, i32); 206] = [
     (Sys::Read, "read", 0, 63),
     (Sys::Write, "write", 1, 64),
     (Sys::Open, "open", 2, -1),
@@ -343,6 +349,12 @@ pub const TABLE: [(Sys, &str, i32, i32); 200] = [
     (Sys::Getdents64, "getdents64", 217, 61),
     (Sys::SetTidAddress, "set_tid_address", 218, 96),
     (Sys::Fadvise64, "fadvise64", 221, 223),
+    (Sys::Getxattr, "getxattr", 191, 8),
+    (Sys::Lgetxattr, "lgetxattr", 192, 9),
+    (Sys::Fgetxattr, "fgetxattr", 193, 10),
+    (Sys::Listxattr, "listxattr", 194, 11),
+    (Sys::Llistxattr, "llistxattr", 195, 12),
+    (Sys::Flistxattr, "flistxattr", 196, 13),
     (Sys::ClockGettime, "clock_gettime", 228, 113),
     (Sys::ClockGetres, "clock_getres", 229, 114),
     (Sys::ClockNanosleep, "clock_nanosleep", 230, 115),

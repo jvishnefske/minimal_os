@@ -301,6 +301,15 @@ impl<H: Hal> Kernel<H> {
             }
             // F_GETPIPE_SZ; the size is fixed
             1032 if matches!(self.ofds.get(ofd).map(|f| &f.kind), Some(FileKind::PipeR(_) | FileKind::PipeW(_))) => Ok(crate::pipe::PIPE_CAP as u64),
+            // F_SETPIPE_SZ: Linux rounds the request up and answers with the
+            // real capacity; here that is always the fixed one
+            1031 if matches!(self.ofds.get(ofd).map(|f| &f.kind), Some(FileKind::PipeR(_) | FileKind::PipeW(_))) => {
+                if arg as usize <= crate::pipe::PIPE_CAP {
+                    Ok(crate::pipe::PIPE_CAP as u64)
+                } else {
+                    Err(Errno::ENOMEM.into())
+                }
+            }
             _ => Err(self.unsupported("fcntl command", 0x1000 + cmd, Errno::EINVAL)),
         }
     }
