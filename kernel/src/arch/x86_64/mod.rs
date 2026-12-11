@@ -1,0 +1,328 @@
+//! x86_64: PVH boot, GDT/IDT/TSS, `syscall`, the 8259 PIC and 8254 PIT, the
+//! 16550 serial console, the TSC clock and the CMOS real-time clock.
+//!
+//! Boot path: QEMU's `-kernel` loads the ELF and, finding the PVH note,
+//! enters `pvh_start` (boot.s) in 32-bit protected mode. No GRUB, no
+//! assembler outside rustc, no disk image.
+
+use core::arch::{asm, global_asm};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use mos_core::pvh;
+
+use crate::{BootInfo, klog};
+
+global_asm!(include_str!("boot.s"), options(att_syntax));
+global_asm!(include_str!("trap.s"), options(att_syntax));
+
+/// Architecture name for the boot banner.
+pub const NAME: &str = "x86_64";
+/// The user register frame.
+pub type Frame = mos_core::arch::X86Frame;
+/// Physical memory is mapped at this virtual offset.
+pub const PHYS_OFFSET: u64 = 0xffff_8000_0000_0000;
+/// The linear mapping covers physical addresses below this (see boot.s).
+pub const PHYS_LIMIT: u64 = 4 << 30;
+
+const COM1: u16 = 0x3f8;
+const TICK_HZ: u64 = 1000;
+const PIT_HZ: u64 = 1_193_182;
+
+// Written by the assembly in trap.s; the kernel is single-CPU and these are
+// only touched with interrupts off.
+#[unsafe(no_mangle)]
+static KERNEL_RSP: AtomicU64 = AtomicU64::new(0);
+#[unsafe(no_mangle)]
+static CUR_FRAME: AtomicU64 = AtomicU64::new(0);
+#[unsafe(no_mangle)]
+static SCRATCH_RSP: AtomicU64 = AtomicU64::new(0);
+#[unsafe(no_mangle)]
+static IRQ_PENDING: AtomicBool = AtomicBool::new(false);
+
+static TSC_HZ: AtomicU64 = AtomicU64::new(1);
+static TSC_BOOT: AtomicU64 = AtomicU64::new(0);
+
+unsafe extern "C" {
+    /// Run user code from `frame` until it traps; see trap.s.
+    pub fn enter_user(frame: *mut Frame);
+    fn syscall_entry();
+    static isr_stubs: u8;
+    static boot_pml4: u8;
+    static __kernel_phys_start: u8;
+    static __kernel_phys_end: u8;
+    static __interrupt_stack_top: u8;
+}
+
+fn outb(port: u16, v: u8) {
+    // SAFETY: port I/O to devices this module owns (PIC, PIT, UART, CMOS,
+    // QEMU's exit devices) has no memory-safety effect.
+    unsafe { asm!("out dx, al", in("dx") port, in("al") v, options(nomem, nostack, preserves_flags)) };
+}
+
+fn inb(port: u16) -> u8 {
+    let v: u8;
+    // SAFETY: as for `outb`.
+    unsafe { asm!("in al, dx", in("dx") port, out("al") v, options(nomem, nostack, preserves_flags)) };
+    v
+}
+
+fn wrmsr(msr: u32, v: u64) {
+    // SAFETY: only called with the MSRs of the syscall mechanism and values
+    // that are valid for them (kernel entry point, selector layout, flag mask).
+    unsafe { asm!("wrmsr", in("ecx") msr, in("eax") v as u32, in("edx") (v >> 32) as u32, options(nomem, nostack, preserves_flags)) };
+}
+
+/// The CPU's cycle counter.
+pub fn cycles() -> u64 {
+    let (lo, hi): (u32, u32);
+    // SAFETY: rdtsc only reads the time-stamp counter.
+    unsafe { asm!("rdtsc", out("eax") lo, out("edx") hi, options(nomem, nostack, preserves_flags)) };
+    (hi as u64) << 32 | lo as u64
+}
+
+/// Nanoseconds since boot.
+pub fn now_ns() -> u64 {
+    let ticks = cycles().wrapping_sub(TSC_BOOT.load(Ordering::Relaxed));
+    (ticks as u128 * 1_000_000_000 / TSC_HZ.load(Ordering::Relaxed) as u128) as u64
+}
+
+/// Write a byte to the serial console.
+pub fn console_put(b: u8) {
+    while inb(COM1 + 5) & 0x20 == 0 {}
+    outb(COM1, b);
+}
+
+/// A byte received on the serial console, if any.
+pub fn console_get() -> Option<u8> {
+    (inb(COM1 + 5) & 1 != 0).then(|| inb(COM1))
+}
+
+fn cmos(reg: u8) -> u8 {
+    outb(0x70, reg);
+    inb(0x71)
+}
+
+/// Seconds since the Unix epoch, from the CMOS real-time clock (UTC).
+pub fn rtc_seconds() -> u64 {
+    while cmos(0x0a) & 0x80 != 0 {}
+    let binary = cmos(0x0b) & 4 != 0;
+    let rd = |reg| {
+        let v = cmos(reg);
+        if binary { v as u64 } else { ((v >> 4) * 10 + (v & 15)) as u64 }
+    };
+    let (sec, min, hour, day, month, year) = (rd(0), rd(2), rd(4), rd(7), rd(8), 2000 + rd(9));
+    // days since 1970-01-01 (civil-from-days, inverted)
+    let (y, m) = if month <= 2 { (year - 1, month + 9) } else { (year, month - 3) };
+    let days = 365 * y + y / 4 - y / 100 + y / 400 + (m * 306 + 5) / 10 + day - 1 - 719_468;
+    ((days * 24 + hour) * 60 + min) * 60 + sec
+}
+
+/// `AT_HWCAP`: CPUID leaf 1 EDX, as Linux reports it.
+pub fn hwcap() -> (u64, u64) {
+    (core::arch::x86_64::__cpuid(1).edx as u64, 0)
+}
+
+/// Load a new top-level page table (which also flushes the TLB).
+///
+/// # Safety
+/// `root` must be a PML4 whose upper half maps the kernel.
+pub unsafe fn switch_space(root: u64) {
+    // SAFETY: per the contract the kernel stays mapped across the switch.
+    unsafe { asm!("mov cr3, {}", in(reg) root, options(nostack, preserves_flags)) };
+}
+
+/// Acknowledge the timer interrupt at the PIC.
+pub fn ack_irq() {
+    outb(0x20, 0x20);
+}
+
+/// Wait for the next interrupt.
+pub fn idle() {
+    // SAFETY: `sti; hlt` enables interrupts only for the halt; the handler
+    // (kernel_trap in trap.s) touches nothing but IRQ_PENDING and returns
+    // here, where interrupts are disabled again.
+    unsafe { asm!("sti", "hlt", "cli", options(nomem, nostack)) };
+    if IRQ_PENDING.swap(false, Ordering::Relaxed) {
+        ack_irq();
+    }
+}
+
+/// Power off. With QEMU's `isa-debug-exit` device the process exits with
+/// status `2 * code + 1`; otherwise the ACPI power-off port ends the run
+/// with status 0.
+pub fn shutdown(code: i32, _semihosting: bool) -> ! {
+    outb(0xf4, code as u8);
+    // SAFETY: a word write to QEMU's ACPI PM1a control port (S5 sleep).
+    unsafe { asm!("out dx, ax", in("dx") 0x604u16, in("ax") 0x2000u16, options(nomem, nostack, preserves_flags)) };
+    loop {
+        // SAFETY: halting with interrupts off is the end of the line.
+        unsafe { asm!("cli", "hlt", options(nomem, nostack)) };
+    }
+}
+
+#[repr(C, packed)]
+struct Tss {
+    reserved0: u32,
+    rsp: [u64; 3],
+    reserved1: u64,
+    ist: [u64; 7],
+    reserved2: u64,
+    reserved3: u16,
+    iomap: u16,
+}
+
+#[repr(C, packed)]
+struct DescPtr {
+    limit: u16,
+    base: u64,
+}
+
+struct Tables {
+    gdt: [u64; 8],
+    idt: [[u64; 2]; 256],
+    tss: Tss,
+}
+
+struct TablesCell(core::cell::UnsafeCell<Tables>);
+// SAFETY: written once during single-threaded boot, read-only (by the CPU)
+// afterwards.
+unsafe impl Sync for TablesCell {}
+
+static TABLES: TablesCell = TablesCell(core::cell::UnsafeCell::new(Tables {
+    gdt: [0; 8],
+    idt: [[0; 2]; 256],
+    tss: Tss { reserved0: 0, rsp: [0; 3], reserved1: 0, ist: [0; 7], reserved2: 0, reserved3: 0, iomap: 104 },
+}));
+
+fn init_tables() {
+    // SAFETY: boot is single-threaded and nothing else references TABLES yet.
+    let t = unsafe { &mut *TABLES.0.get() };
+    let tss_addr = &raw const t.tss as u64;
+    // the top of the stack reserved (in boot.s) for traps from user mode
+    t.tss.rsp[0] = &raw const __interrupt_stack_top as u64;
+    t.gdt = [
+        0,
+        0x00af_9a00_0000_ffff, // 0x08 kernel code
+        0x00cf_9200_0000_ffff, // 0x10 kernel data
+        0x00cf_f200_0000_ffff, // 0x18 user data (sysret base)
+        0x00cf_f200_0000_ffff, // 0x20 user data
+        0x00af_fa00_0000_ffff, // 0x28 user code
+        // 0x30 TSS (available 64-bit TSS, two slots)
+        0x0000_8900_0000_0067 | (tss_addr & 0xff_ffff) << 16 | (tss_addr >> 24 & 0xff) << 56,
+        tss_addr >> 32,
+    ];
+    // the table of 256 16-byte stubs in trap.s
+    let stubs = &raw const isr_stubs as u64;
+    for (v, gate) in t.idt.iter_mut().enumerate() {
+        let h = stubs + 16 * v as u64;
+        // interrupt gate, kernel code segment; breakpoints may come from ring 3
+        let dpl = if v == 3 || v == 4 { 3u64 } else { 0 };
+        gate[0] = (h & 0xffff) | 0x08 << 16 | (0x8e00 | dpl << 13) << 32 | (h >> 16 & 0xffff) << 48;
+        gate[1] = h >> 32;
+    }
+    let gdtr = DescPtr { limit: 63, base: t.gdt.as_ptr() as u64 };
+    let idtr = DescPtr { limit: 4095, base: t.idt.as_ptr() as u64 };
+    // SAFETY: the tables are static and correctly formed; the far return
+    // reloads CS with the same kernel code selector the boot GDT used.
+    unsafe {
+        asm!(
+            "lgdt [{gdtr}]",
+            "lidt [{idtr}]",
+            "push 0x08",
+            "lea {tmp}, [rip + 2f]",
+            "push {tmp}",
+            "retfq",
+            "2:",
+            "mov ax, 0x10",
+            "mov ds, ax",
+            "mov es, ax",
+            "mov ss, ax",
+            "mov ax, 0x30",
+            "ltr ax",
+            gdtr = in(reg) &gdtr,
+            idtr = in(reg) &idtr,
+            tmp = out(reg) _,
+            out("ax") _,
+        );
+    }
+    wrmsr(0xc000_0081, 0x0018_0008 << 32); // STAR: syscall CS 0x08, sysret base 0x18
+    wrmsr(0xc000_0082, syscall_entry as *const () as u64); // LSTAR
+    wrmsr(0xc000_0084, 0x47700); // SFMASK: clear IF, DF, TF, NT, AC on entry
+}
+
+fn init_devices() {
+    // 16550: 115200 8N1, FIFOs on, no interrupts (input is polled)
+    outb(COM1 + 1, 0);
+    outb(COM1 + 3, 0x80);
+    outb(COM1, 1);
+    outb(COM1 + 1, 0);
+    outb(COM1 + 3, 3);
+    outb(COM1 + 2, 0xc7);
+    outb(COM1 + 4, 3);
+    // 8259: remap IRQ 0-15 to vectors 32-47, unmask only the timer
+    for (port, v) in [(0x20, 0x11), (0xa0, 0x11), (0x21, 32), (0xa1, 40), (0x21, 4), (0xa1, 2), (0x21, 1), (0xa1, 1), (0x21, 0xfe), (0xa1, 0xff)] {
+        outb(port, v);
+    }
+    // calibrate the TSC against PIT channel 2 over 10 ms
+    let count = (PIT_HZ / 100) as u16;
+    outb(0x61, (inb(0x61) & !2) | 1);
+    outb(0x43, 0xb0);
+    outb(0x42, count as u8);
+    outb(0x42, (count >> 8) as u8);
+    let start = cycles();
+    while inb(0x61) & 0x20 == 0 {}
+    let hz = (cycles() - start) * 100;
+    TSC_HZ.store(hz.max(1), Ordering::Relaxed);
+    TSC_BOOT.store(start, Ordering::Relaxed);
+    // 8254 channel 0: the scheduler tick
+    let div = (PIT_HZ / TICK_HZ) as u16;
+    outb(0x43, 0x34);
+    outb(0x40, div as u8);
+    outb(0x40, (div >> 8) as u8);
+    // SAFETY: fninit resets the x87 state; SSE was enabled in boot.s.
+    unsafe { asm!("fninit", options(nomem, nostack)) };
+}
+
+/// Called from boot.s in long mode with the physical address of the PVH
+/// start info.
+#[unsafe(no_mangle)]
+extern "C" fn x86_start(start_info: u64) -> ! {
+    init_devices();
+    init_tables();
+    let mem = crate::machine::Machine::new();
+    let Some(info) = pvh::parse(&mem, start_info) else {
+        klog!("panic: no PVH start info at {start_info:#x}");
+        shutdown(125, false);
+    };
+    // only memory below the end of the linear mapping is usable
+    let mut ram = [(0u64, 0u64); pvh::MAX_RAM];
+    let mut n = 0;
+    for &(s, e) in &info.ram[..info.ram_count] {
+        if s < PHYS_LIMIT {
+            ram[n] = (s, e.min(PHYS_LIMIT));
+            n += 1;
+        }
+    }
+    // linker-script symbols delimiting the loaded kernel image
+    let (kstart, kend) = (&raw const __kernel_phys_start as u64, &raw const __kernel_phys_end as u64);
+    let cmdline = if info.cmdline == 0 {
+        ""
+    } else {
+        // SAFETY: QEMU placed a NUL-terminated command line here, in low
+        // memory that is reserved below and never reused.
+        let bytes = unsafe { core::ffi::CStr::from_ptr(crate::machine::phys_to_virt(info.cmdline) as *const core::ffi::c_char) }.to_bytes();
+        core::str::from_utf8(bytes).unwrap_or("")
+    };
+    // the first MiB holds firmware data, the start info and the command line
+    let reserved = [(0, 0x10_0000), (kstart, kend), info.initrd.unwrap_or((0, 0))];
+    // the boot PML4 from boot.s (linked at its physical address)
+    let kernel_root = &raw const boot_pml4 as u64;
+    crate::kmain(&BootInfo { ram: &ram[..n], reserved: &reserved, initrd: info.initrd, cmdline, kernel_root })
+}
+
+/// An exception in kernel mode: a kernel bug. Report and stop.
+#[unsafe(no_mangle)]
+extern "C" fn kernel_fault(vector: u64, error: u64, rip: u64, cr2: u64) -> ! {
+    klog!("panic: kernel exception {vector} error {error:#x} at rip {rip:#x} cr2 {cr2:#x}");
+    shutdown(125, false);
+}
