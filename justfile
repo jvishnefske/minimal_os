@@ -1,0 +1,47 @@
+# minimal_os: run inside the dev shell (`nix develop`).
+
+coverage_floor := "93"
+
+# list the recipes
+default:
+    @just --list
+
+# build the kernel, the test userland and the test initramfs (x86_64 | aarch64)
+build arch:
+    scripts/build.sh {{arch}}
+
+# host unit tests of the portable core and the image tool
+test:
+    cargo test -p mos-core -p xtask
+
+# formatting, lints (warnings are errors) and shell scripts
+check:
+    cargo fmt --all --check
+    cargo clippy -p mos-core -p xtask --all-targets -- -D warnings
+    cargo clippy -p mos-kernel -p mos-user --target x86_64-unknown-none -- -D warnings
+    cargo clippy -p mos-kernel -p mos-user --target aarch64-unknown-none-softfloat -- -D warnings
+    shellcheck scripts/*.sh
+
+# line coverage of the host tests, failing below the floor
+coverage:
+    scripts/coverage.sh {{coverage_floor}}
+
+# boot under QEMU and run the in-tree programs from the initramfs
+qemu-test arch: (build arch)
+    scripts/qemu-test.sh {{arch}}
+
+# boot under QEMU with the serial console on this terminal
+run arch cmdline="init=/bin/mos-run -- /bin/selftest": (build arch)
+    scripts/qemu.sh {{arch}} target/mos/{{arch}}/kernel target/mos/{{arch}}/test.cpio "{{cmdline}}"
+
+# rust-std's example programs on the kernel (builds them and busybox with nix)
+std-harness arch: (build arch)
+    scripts/std-harness.sh {{arch}} "$(nix build --no-link --print-out-paths .#rust-std-examples-{{arch}})/bin" "$(nix build --no-link --print-out-paths .#busybox-{{arch}})/bin/busybox"
+
+# the same programs on host Linux: the baseline
+std-harness-host arch:
+    MOS_HOST=1 scripts/std-harness.sh {{arch}} "$(nix build --no-link --print-out-paths .#rust-std-examples-{{arch}})/bin"
+
+# the middleware multicall binary as PID 1 (mw: path of the static executable)
+mw-test arch mw: (build arch)
+    scripts/mw-test.sh {{arch}} {{mw}}
