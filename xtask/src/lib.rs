@@ -34,50 +34,65 @@ pub fn parse_entry(spec: &str) -> Result<Entry, String> {
     }
 }
 
-/// Build a `newc` cpio archive. Parent directories are created as needed.
-pub fn build_initramfs(entries: &[Entry], read: &dyn Fn(&str) -> std::io::Result<(Vec<u8>, bool)>) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    let mut ino = 1;
-    let mut dirs: Vec<String> = Vec::new();
-    let mut add = |out: &mut Vec<u8>, name: &str, mode: u32, data: &[u8]| {
-        cpio::append(out, ino, name, mode, data);
-        ino += 1;
-    };
-    let mut parents = |out: &mut Vec<u8>, add: &mut dyn FnMut(&mut Vec<u8>, &str, u32, &[u8]), path: &str, whole: bool| {
+/// What reading a host file gives: its bytes and whether it is executable.
+pub type FileData = std::io::Result<(Vec<u8>, bool)>;
+
+/// An archive under construction.
+#[derive(Default)]
+struct Archive {
+    out: Vec<u8>,
+    ino: u32,
+    dirs: Vec<String>,
+}
+
+impl Archive {
+    fn add(&mut self, name: &str, mode: u32, data: &[u8]) {
+        self.ino += 1;
+        cpio::append(&mut self.out, self.ino, name, mode, data);
+    }
+
+    /// Create the directories leading to `path` (and `path` itself if
+    /// `whole`) that are not there yet.
+    fn parents(&mut self, path: &str, whole: bool) {
         let parts: Vec<&str> = path.split('/').collect();
         let n = if whole { parts.len() } else { parts.len() - 1 };
         for i in 1..=n {
             let dir = parts[..i].join("/");
-            if !dir.is_empty() && !dirs.contains(&dir) {
-                add(out, &dir, 0o040755, &[]);
-                dirs.push(dir);
-            }
-        }
-    };
-    for e in entries {
-        match e {
-            Entry::Dir(d) => parents(&mut out, &mut add, d, true),
-            Entry::File(dst, src) => {
-                parents(&mut out, &mut add, dst, false);
-                let (data, exec) = read(src).map_err(|err| format!("{src}: {err}"))?;
-                add(&mut out, dst, if exec { 0o100755 } else { 0o100644 }, &data);
-            }
-            Entry::Link(dst, target) => {
-                parents(&mut out, &mut add, dst, false);
-                add(&mut out, dst, 0o120777, target.as_bytes());
-            }
-            Entry::Text(dst, text) => {
-                parents(&mut out, &mut add, dst, false);
-                add(&mut out, dst, 0o100644, text.as_bytes());
+            if !dir.is_empty() && !self.dirs.contains(&dir) {
+                self.add(&dir, 0o040755, &[]);
+                self.dirs.push(dir);
             }
         }
     }
-    cpio::finish(&mut out);
-    Ok(out)
+}
+
+/// Build a `newc` cpio archive. Parent directories are created as needed.
+pub fn build_initramfs(entries: &[Entry], read: &dyn Fn(&str) -> FileData) -> Result<Vec<u8>, String> {
+    let mut ar = Archive::default();
+    for e in entries {
+        match e {
+            Entry::Dir(d) => ar.parents(d, true),
+            Entry::File(dst, src) => {
+                ar.parents(dst, false);
+                let (data, exec) = read(src).map_err(|err| format!("{src}: {err}"))?;
+                ar.add(dst, if exec { 0o100755 } else { 0o100644 }, &data);
+            }
+            Entry::Link(dst, target) => {
+                ar.parents(dst, false);
+                ar.add(dst, 0o120777, target.as_bytes());
+            }
+            Entry::Text(dst, text) => {
+                ar.parents(dst, false);
+                ar.add(dst, 0o100644, text.as_bytes());
+            }
+        }
+    }
+    cpio::finish(&mut ar.out);
+    Ok(ar.out)
 }
 
 /// Read a host file and whether it is executable.
-pub fn read_host(path: &str) -> std::io::Result<(Vec<u8>, bool)> {
+pub fn read_host(path: &str) -> FileData {
     let data = std::fs::read(Path::new(path))?;
     let exec = std::fs::metadata(path)?.permissions().mode() & 0o111 != 0;
     Ok((data, exec))

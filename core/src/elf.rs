@@ -146,7 +146,7 @@ pub mod build {
             out[o + 32..o + 40].copy_from_slice(&(data.len() as u64).to_le_bytes());
             out[o + 40..o + 48].copy_from_slice(&memsz.to_le_bytes());
             out.extend_from_slice(data);
-            while out.len() % 0x1000 != 0 {
+            while !out.len().is_multiple_of(0x1000) {
                 out.push(0);
             }
         }

@@ -18,6 +18,10 @@ pub struct Pipe {
     pub readers: u32,
     /// open write ends
     pub writers: u32,
+    /// read ends ever opened (a FIFO's blocked opener watches these)
+    pub r_opens: u64,
+    /// write ends ever opened
+    pub w_opens: u64,
 }
 
 impl Pipe {

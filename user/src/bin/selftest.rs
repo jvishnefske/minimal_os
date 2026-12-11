@@ -77,7 +77,7 @@ fn memory(args: &Args) {
     check("auxv page size", args.auxv(6) == Some(4096));
     check("auxv random", args.auxv(25).is_some_and(|p| p != 0));
     let a = mmap(3 * 4096);
-    check("mmap", a != 0 && a % 4096 == 0 && (a as isize) > 0);
+    check("mmap", a != 0 && a.is_multiple_of(4096) && (a as isize) > 0);
     // SAFETY: `a` is a fresh private mapping of three pages.
     let mem = unsafe { core::slice::from_raw_parts_mut(a as *mut u8, 3 * 4096) };
     check("mmap zero filled", mem.iter().all(|&b| b == 0));
@@ -105,7 +105,7 @@ fn time() {
     let req = [0u64, 5_000_000];
     let r = sys(nr::CLOCK_NANOSLEEP, &[1, 0, req.as_ptr() as usize, 0]);
     let dt = now_ns() - t0;
-    check("clock_nanosleep", r == 0 && dt >= 5_000_000 && dt < 2_000_000_000);
+    check("clock_nanosleep", r == 0 && (5_000_000..2_000_000_000).contains(&dt));
     let mut ts = [0u64; 2];
     sys(nr::CLOCK_GETTIME, &[0, ts.as_mut_ptr() as usize]);
     // later than 2020-01-01

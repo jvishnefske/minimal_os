@@ -120,6 +120,7 @@ impl<H: Hal> Kernel<H> {
             state: ProcState::Alive,
             exe: p.exe.clone(),
             cmdline: p.cmdline.clone(),
+            auxv: p.auxv.clone(),
             uid: p.uid,
             gid: p.gid,
             vfork_done: false,
@@ -292,7 +293,7 @@ impl<H: Hal> Kernel<H> {
 
     pub(crate) fn sys_futex(&mut self, tid: Pid, addr: u64, op: u64, val: u64, timeout: u64, val3: u64) -> SysResult {
         let space = self.space_id(tid).ok_or(Errno::EFAULT)?;
-        if addr % 4 != 0 {
+        if !addr.is_multiple_of(4) {
             return Err(Errno::EINVAL.into());
         }
         let cmd = op & !(abi::FUTEX_PRIVATE | abi::FUTEX_CLOCK_REALTIME);
@@ -343,7 +344,7 @@ impl<H: Hal> Kernel<H> {
         if b[0] & 1 == 0 { Err(Errno::EINVAL.into()) } else { Ok(0) }
     }
 
-    pub(crate) fn sys_prctl(&mut self, tid: Pid, op: u64, arg: u64) -> SysResult {
+    pub(crate) fn sys_prctl(&mut self, tid: Pid, op: u64, arg: u64, arg2: u64) -> SysResult {
         match op {
             abi::PR_SET_NAME => {
                 let name = self.with_space(tid, |s, mm| {
@@ -366,6 +367,13 @@ impl<H: Hal> Kernel<H> {
                 name.resize(16, 0);
                 self.uwrite(tid, arg, &name)?;
                 Ok(0)
+            }
+            abi::PR_GET_AUXV => {
+                // copies what fits and answers with the full size
+                let auxv = self.proc_of(tid)?.auxv.clone();
+                let n = auxv.len().min(arg2 as usize);
+                self.uwrite(tid, arg, &auxv[..n])?;
+                Ok(auxv.len() as u64)
             }
             _ => Err(self.unsupported("prctl option", 0x6200 + op, Errno::EINVAL)),
         }

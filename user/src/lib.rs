@@ -317,6 +317,10 @@ pub unsafe extern "C" fn clone_thread(flags: usize, stack: *mut usize, ptid: *mu
 }
 
 /// The return path of a signal handler (`sa_restorer`).
+///
+/// # Safety
+/// Only the kernel's signal frame makes this meaningful: it must be reached
+/// by returning from a signal handler, never called.
 #[cfg(target_arch = "x86_64")]
 #[unsafe(naked)]
 pub unsafe extern "C" fn restore_rt() -> ! {
@@ -324,6 +328,10 @@ pub unsafe extern "C" fn restore_rt() -> ! {
 }
 
 /// The return path of a signal handler (`sa_restorer`).
+///
+/// # Safety
+/// Only the kernel's signal frame makes this meaningful: it must be reached
+/// by returning from a signal handler, never called.
 #[cfg(target_arch = "aarch64")]
 #[unsafe(naked)]
 pub unsafe extern "C" fn restore_rt() -> ! {

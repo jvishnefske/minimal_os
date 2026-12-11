@@ -8,10 +8,10 @@ use crate::abi::{self, Packer, S_IFCHR, S_IFIFO, S_IFMT, S_IFREG, S_IFSOCK, Stat
 use crate::errno::{Errno, KResult};
 use crate::fs::{Ctx, Ino, Kind, ProcNode};
 use crate::hal::Hal;
-use crate::kernel::{Kernel, SysResult};
+use crate::kernel::{Kernel, SysErr, SysResult};
 use crate::mm::PAGE;
 use crate::pipe::Pipe;
-use crate::task::{FileKind, Pid, ProcState};
+use crate::task::{FileKind, Pid, ProcState, State};
 
 const UTIME_NOW: i64 = 0x3fff_ffff;
 const UTIME_OMIT: i64 = 0x3fff_fffe;
@@ -81,6 +81,7 @@ impl<H: Hal> Kernel<H> {
                 }
                 return Ok(v);
             }
+            ProcNode::Auxv => return Ok(p.auxv.clone()),
             ProcNode::Status => {
                 let name = String::from_utf8_lossy(p.exe.rsplit(|&b| b == b'/').next().unwrap_or(b"")).into_owned();
                 format!(
@@ -176,11 +177,13 @@ impl<H: Hal> Kernel<H> {
                             p
                         }
                     };
-                    match acc {
-                        0 => FileKind::PipeR(pipe),
-                        abi::O_WRONLY => FileKind::PipeW(pipe),
-                        _ => return Err(self.unsupported("opening a FIFO read-write", 0x3000, Errno::EINVAL)),
+                    if acc == abi::O_RDWR {
+                        return Err(self.unsupported("opening a FIFO read-write", 0x3000, Errno::EINVAL));
                     }
+                    self.fifo_rendezvous(tid, pipe, acc == 0, flags & abi::O_NONBLOCK != 0)?;
+                    // wake the opener waiting at the other end
+                    self.generation += 1;
+                    if acc == 0 { FileKind::PipeR(pipe) } else { FileKind::PipeW(pipe) }
                 }
                 Kind::Socket(_) => return Err(Errno::ENXIO.into()),
             }
@@ -194,6 +197,30 @@ impl<H: Hal> Kernel<H> {
                 Err(e.into())
             }
         }
+    }
+
+    /// Opening a FIFO waits for the other end, as on Linux: a reader for a
+    /// writer and a writer for a reader. Two openers waiting for each other
+    /// both proceed, and so does one whose peer came and went meanwhile.
+    /// Non-blocking: a reader never waits, a writer without a reader gets
+    /// `ENXIO`.
+    fn fifo_rendezvous(&mut self, tid: Pid, pipe: usize, reading: bool, nonblock: bool) -> Result<(), SysErr> {
+        let p = self.pipes.get(pipe).ok_or(Errno::ENXIO)?;
+        let (peers, peer_opens) = if reading { (p.writers, p.w_opens) } else { (p.readers, p.r_opens) };
+        let mine = self.fifo_wait.get(&tid).filter(|w| w.0 == pipe && w.1 == reading).map(|w| w.2);
+        let peer_waiting = self
+            .fifo_wait
+            .iter()
+            .any(|(t, w)| *t != tid && w.0 == pipe && w.1 != reading && self.threads.get(t).is_some_and(|t| matches!(t.state, State::Blocked(_))));
+        if peers > 0 || peer_waiting || mine.is_some_and(|seen| seen != peer_opens) || (nonblock && reading) {
+            self.fifo_wait.remove(&tid);
+            return Ok(());
+        }
+        if nonblock {
+            return Err(Errno::ENXIO.into());
+        }
+        self.fifo_wait.entry(tid).or_insert((pipe, reading, peer_opens));
+        self.block(None)
     }
 
     /// Metadata of an open file.
