@@ -66,7 +66,7 @@ impl<H: Hal> Kernel<H> {
     /// kernel does not support, and fail with `err`.
     pub(crate) fn unsupported(&mut self, what: &str, key: u64, err: Errno) -> SysErr {
         if self.unknown_logged.insert(0x1_0000_0000 | key) {
-            self.log(&format!("unsupported: {what}: errno {}", err.0));
+            self.log(&format!("unsupported: {what} ({:#x}): errno {}", key & 0xfff, err.0));
         }
         err.into()
     }
@@ -145,6 +145,9 @@ impl<H: Hal> Kernel<H> {
             Sys::Fstatfs => self.sys_statfs(tid, None, fd, a[1]),
             Sys::Umask => self.sys_umask(tid, a[0] as u32),
             Sys::Flock => self.sys_flock(tid, fd, a[1]),
+            // the tmpfs stores no extended attributes: what Linux answers
+            // for a filesystem without xattr support
+            Sys::Getxattr | Sys::Lgetxattr | Sys::Fgetxattr | Sys::Listxattr | Sys::Llistxattr | Sys::Flistxattr => Err(Errno::EOPNOTSUPP.into()),
             Sys::Sendfile => self.sys_sendfile(tid, fd, a[1] as i32, a[2], a[3]),
             Sys::CopyFileRange => self.sys_copy_file_range(tid, fd, a[1], a[2] as i32, a[3], a[4], a[5]),
             Sys::Splice => self.sys_splice(tid, fd, a[1], a[2] as i32, a[3], a[4]),

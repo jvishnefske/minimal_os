@@ -25,6 +25,11 @@
         # the pinned revision: the M3/M4 workloads. Never committed to git.
         rust-std-examples-x86_64 = rust-std.packages.${system}.examples-x86_64;
         rust-std-examples-aarch64 = rust-std.packages.${system}.examples-aarch64;
+        # static musl busybox from the binary cache (the aarch64 one is only
+        # copied into an initramfs, never run on the host): the sh, echo,
+        # cat and kill that rust-std's examples spawn
+        busybox-x86_64 = pkgs.pkgsStatic.busybox;
+        busybox-aarch64 = (import nixpkgs { system = "aarch64-linux"; }).pkgsStatic.busybox;
       };
 
       devShells.${system}.default = pkgs.mkShell {

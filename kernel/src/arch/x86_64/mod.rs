@@ -251,13 +251,14 @@ fn init_tables() {
 }
 
 fn init_devices() {
-    // 16550: 115200 8N1, FIFOs on, no interrupts (input is polled)
+    // 16550: 115200 8N1, no interrupts (input is polled). The FIFO control
+    // register is left alone: resetting the FIFOs would drop input that
+    // arrived before the kernel started.
     outb(COM1 + 1, 0);
     outb(COM1 + 3, 0x80);
     outb(COM1, 1);
     outb(COM1 + 1, 0);
     outb(COM1 + 3, 3);
-    outb(COM1 + 2, 0xc7);
     outb(COM1 + 4, 3);
     // 8259: remap IRQ 0-15 to vectors 32-47, unmask only the timer
     for (port, v) in [(0x20, 0x11), (0xa0, 0x11), (0x21, 32), (0xa1, 40), (0x21, 4), (0xa1, 2), (0x21, 1), (0xa1, 1), (0x21, 0xfe), (0xa1, 0xff)] {
