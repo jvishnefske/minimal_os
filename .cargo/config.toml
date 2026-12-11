@@ -1,0 +1,8 @@
+# Bare-metal targets link with the rust-lld that ships with the toolchain (no
+# C compiler or binutils needed). Both the kernel and the test userland are
+# position-dependent executables.
+[target.x86_64-unknown-none]
+rustflags = ["-C", "relocation-model=static"]
+
+[target.aarch64-unknown-none-softfloat]
+rustflags = ["-C", "relocation-model=static"]

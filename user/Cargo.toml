@@ -1,0 +1,28 @@
+[package]
+name = "mos-user"
+description = "Test userland for minimal_os: freestanding programs on raw Linux syscalls"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+test = false
+bench = false
+
+[[bin]]
+name = "hello"
+path = "src/bin/hello.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "selftest"
+path = "src/bin/selftest.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "mos-run"
+path = "src/bin/mos-run.rs"
+test = false
+bench = false

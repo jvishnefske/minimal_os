@@ -1,10 +1,10 @@
 [workspace]
 resolver = "2"
-members = ["core"]
+members = ["core", "kernel", "user", "xtask"]
 # `cargo test` / `cargo clippy` without arguments act on the host-buildable
 # crates; the kernel and the test userland are built per bare-metal target
 # (see the justfile).
-default-members = ["core"]
+default-members = ["core", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
