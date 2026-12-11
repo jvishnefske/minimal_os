@@ -25,23 +25,23 @@ cargo run --quiet --release -p xtask -- initramfs "$out/mw.cpio" "${entries[@]}"
 
 # SIGUSR2 asks mw init to power the machine off; the shell then exits so
 # init does not have to wait out its shutdown grace period
-script='echo hello from mw sh
+# Every expected line below is something only a command's output contains,
+# never the terminal's echo of the typed script.
+script='echo hello from mw sh | tr a-z A-Z
 uname -s -m
 mkdir -p /tmp/a/b
 echo some data > /tmp/a/b/file
-cat /tmp/a/b/file
+cat /tmp/a/b/file | tr a-z A-Z
 ls /tmp/a/b
 cp /tmp/a/b/file /tmp/copy
 wc -c /tmp/copy
 seq 1 5 | sort -r | head -n 2 | tr "\n" " "
 echo
 cat /proc/mounts | head -n 3
-mount
 id
 date +%Y > /tmp/year
-cat /etc/mw-init.conf | wc -l
 ls /bin | wc -l
-false || echo false failed as it should
+false || echo recovered | tr a-z A-Z
 kill -USR2 1
 exit
 '
@@ -72,14 +72,15 @@ while IFS= read -r line; do
     grep -qF -- "$line" "$log" || { echo "FAIL: missing: $line" && fail=1; }
 done <<EOF
 mw init: base filesystems mounted, console adopted
-mw init: service \`sh\` started
-hello from mw sh
+HELLO FROM MW SH
 Linux $arch
-some data
+SOME DATA
 10 /tmp/copy
 5 4
-uid=0(root)
-false failed as it should
+proc /proc proc rw 0 0
+uid=0(root) gid=0(root)
+RECOVERED
+mw init: shutting down (power off)
 [mos] reboot: power off
 EOF
 [[ $fail == 0 ]] && echo "mw-test $arch: ok"
