@@ -624,6 +624,24 @@ impl Tmpfs {
         Ok(out)
     }
 
+    /// A canonical path of inode `ino`: for a file with several hard links,
+    /// the first one found. `None` once it is unlinked.
+    pub fn path_of(&self, ino: Ino) -> Option<Vec<u8>> {
+        if self.get(ino).ok()?.is_dir() {
+            return self.dir_path(ino).ok();
+        }
+        let (dir, name) = self.inodes.iter().find_map(|(&d, i)| match &i.kind {
+            Kind::Dir { entries, .. } => entries.iter().find(|&(_, &e)| e == ino).map(|(n, _)| (d, n.clone())),
+            _ => None,
+        })?;
+        let mut path = self.dir_path(dir).ok()?;
+        if path.last() != Some(&b'/') {
+            path.push(b'/');
+        }
+        path.extend_from_slice(&name);
+        Some(path)
+    }
+
     /// Create every missing directory of `path` (absolute or relative to
     /// the root) and return the last one.
     pub fn mkdir_all(&mut self, path: &[u8]) -> KResult<Ino> {

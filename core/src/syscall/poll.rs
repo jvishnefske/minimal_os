@@ -40,7 +40,7 @@ impl<H: Hal> Kernel<H> {
                     0
                 }
             }
-            FileKind::Socket(_) => POLLERR,
+            FileKind::Socket(s) => self.socks.poll(*s),
             // regular files, directories and the other devices never block
             _ => POLLIN | POLLOUT,
         }
