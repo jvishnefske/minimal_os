@@ -1,4 +1,3 @@
-
-.idea/
-CMakeLists.txt
-cmake-build-debug/
+target/
+result*
+*.img
