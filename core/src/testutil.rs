@@ -2,7 +2,7 @@
 //! UART, an interrupt controller with a GIC-style irq domain, and device
 //! windows that simulated devices can sit behind.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
@@ -90,6 +90,10 @@ pub struct FakeHal<F> {
     pub wires: Vec<Wire>,
     /// the monotonic clock
     pub now: u64,
+    /// how far the clock drivers read moves on each reading (0: it stands
+    /// still unless the test moves `now`), and how far that has taken it
+    pub driver_clock_step: u64,
+    driver_clock: Cell<u64>,
     seed: u64,
     _frame: core::marker::PhantomData<F>,
 }
@@ -111,6 +115,8 @@ impl<F> Default for FakeHal<F> {
             devices: Vec::new(),
             wires: Vec::new(),
             now: 1_000_000,
+            driver_clock_step: 0,
+            driver_clock: Cell::new(0),
             seed: 7,
             _frame: core::marker::PhantomData,
         }
@@ -236,7 +242,9 @@ impl<F> DevIo for FakeHal<F> {
     }
     fn barrier(&mut self, _kind: Barrier) {}
     fn clock_ns(&self) -> u64 {
-        self.now
+        let ahead = self.driver_clock.get();
+        self.driver_clock.set(ahead + self.driver_clock_step);
+        self.now + ahead
     }
     fn log(&mut self, args: core::fmt::Arguments) {
         self.out.extend_from_slice(format!("[mos] {args}\r\n").as_bytes());

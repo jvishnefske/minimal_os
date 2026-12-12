@@ -442,6 +442,9 @@ impl<H: Hal> Kernel<H> {
     }
 
     pub(crate) fn sys_ioctl(&mut self, tid: Pid, fd: i32, req: u64, arg: u64) -> SysResult {
+        // the request is 32 bits, as on Linux: a C library that declares it
+        // `int` passes one with the top bit set sign-extended
+        let req = req & 0xffff_ffff;
         let ofd = self.ofd_of(tid, fd)?;
         let files = self.proc_of(tid)?.files;
         match req {

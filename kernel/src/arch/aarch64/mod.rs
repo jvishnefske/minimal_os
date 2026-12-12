@@ -77,9 +77,12 @@ unsafe extern "C" {
 }
 
 fn mmio_read(addr: u64) -> u32 {
-    // SAFETY: `addr` is a register of a device of the `virt` machine, inside
-    // the device block of the linear mapping (boot.s); a volatile 32-bit
-    // read is how these registers are accessed.
+    // SAFETY: `addr` is a register of one of this module's devices: an
+    // offset below the size `device` checked (word aligned, inside the
+    // device block of the linear mapping, boot.s) from a base that
+    // `device` returned, or an offset inside the page at `EARLY_UART`,
+    // which is in that block too. A volatile 32-bit read is how these
+    // registers are accessed; it touches no Rust object.
     unsafe { core::ptr::read_volatile((addr + PHYS_OFFSET) as *const u32) }
 }
 
@@ -203,7 +206,7 @@ pub struct Chip {
     /// the virtual timer's interrupt, as the tree describes it
     timer: IrqSpec,
     /// its INTID: `end` re-arms the timer for this line
-    timer_line: Option<u32>,
+    timer_line: u32,
     /// the console UART's interrupt, if the tree names one
     console: Option<IrqSpec>,
     /// the PL031's registers, if there is one
@@ -264,7 +267,7 @@ impl Chip {
     /// programming the next tick (which is what makes the timer, a
     /// level-triggered source, drop its request).
     pub fn end(&mut self, line: u32) {
-        if self.timer_line == Some(line) {
+        if self.timer_line == line {
             arm_timer();
         }
         mmio_write(self.gicc + 0x10, line);
@@ -287,16 +290,31 @@ impl Chip {
     }
 }
 
-/// A device's register block, if the linear mapping maps all of it as
-/// device memory.
-fn device(regs: (u64, u64)) -> Option<u64> {
-    regs.0.checked_add(regs.1).filter(|&end| is_device_memory(regs.0, end)).map(|_| regs.0)
+/// The size of the register block this module uses of each device: the
+/// offsets it accesses all lie below it.
+const GICD_SIZE: u64 = 0x1000;
+const GICC_SIZE: u64 = 0x20;
+const UART_SIZE: u64 = 0x40;
+const RTC_SIZE: u64 = 4;
+
+/// A device's register block as the device tree gives it, if this module
+/// may access `need` bytes of registers there: the block is word aligned,
+/// at least that large, and the linear mapping maps all of it as device
+/// memory. The tree is firmware data: nothing in it is taken on trust
+/// before it becomes an address.
+fn device(regs: (u64, u64), need: u64) -> Option<u64> {
+    let (base, size) = regs;
+    let end = base.checked_add(size)?;
+    (base.is_multiple_of(4) && size >= need && is_device_memory(base, end)).then_some(base)
 }
 
 /// Find the machine's fixed devices in the device tree and bring the
-/// interrupt controller up: distributor and CPU interface on, every
-/// priority accepted, every line still masked (a line is configured and
-/// enabled when somebody requests it), the first tick armed.
+/// interrupt controller up: every line masked, not pending and not active,
+/// whatever the firmware left behind (a line is configured and enabled when
+/// somebody requests it), distributor and CPU interface on, every priority
+/// accepted, the first tick armed. A tree without a usable interrupt
+/// controller or timer interrupt ends the boot here: there is nothing to
+/// schedule with.
 pub fn init_platform(tree: Option<&DeviceTree>) -> Chip {
     let found = tree.ok_or("the device tree is unusable").and_then(arm::describe);
     let p = match found {
@@ -306,29 +324,48 @@ pub fn init_platform(tree: Option<&DeviceTree>) -> Chip {
             shutdown(125, false);
         }
     };
-    let (Some(gicd), Some(gicc)) = (device(p.gic.dist), device(p.gic.cpu)) else {
-        klog!("panic: the interrupt controller {} is outside the device mapping", p.gic.path);
+    let (Some(gicd), Some(gicc)) = (device(p.gic.dist, GICD_SIZE), device(p.gic.cpu, GICC_SIZE)) else {
+        klog!("panic: the registers of the interrupt controller {} are not usable device memory", p.gic.path);
         shutdown(125, false);
     };
     klog!("platform: gic {}: distributor {gicd:#x}, cpu interface {gicc:#x}", p.gic.path);
     let domain = Gic { phandle: p.gic.phandle };
-    let console = match p.console.as_ref().and_then(|c| device(c.regs).map(|base| (c, base))) {
-        Some((c, base)) => {
+    let timer_line = match domain.translate(&p.timer) {
+        Ok(line) => line.number,
+        Err(e) => {
+            klog!("panic: the timer's interrupt {:x?} is not one of the interrupt controller's: {e:?}", p.timer.as_slice());
+            shutdown(125, false);
+        }
+    };
+    let console = match p.console.as_ref().map(|c| (c, device(c.regs, UART_SIZE))) {
+        Some((c, Some(base))) => {
             UART.store(base, Ordering::Relaxed);
             init_uart();
             klog!("platform: console {} at {base:#x}", c.path);
             c.irq
+        }
+        Some((c, None)) => {
+            klog!("platform: the registers of console {} are not usable device memory: staying on the early console at {EARLY_UART:#x}, without input", c.path);
+            None
         }
         None => {
             klog!("platform: no console in the device tree: staying on the early console at {EARLY_UART:#x}, without input");
             None
         }
     };
+    // GICD_TYPER says how many banks of 32 lines the distributor has; in
+    // each, disable every line (ICENABLER) and clear what is pending
+    // (ICPENDR) or active (ICACTIVER)
+    for bank in 0..=u64::from(mmio_read(gicd + 4) & 0x1f) {
+        for clear in [0x180, 0x280, 0x380] {
+            mmio_write(gicd + clear + 4 * bank, u32::MAX);
+        }
+    }
     mmio_write(gicd, 1);
     mmio_write(gicc + 4, 0xff);
     mmio_write(gicc, 1);
     arm_timer();
-    Chip { gicd, gicc, domain, timer: p.timer, timer_line: domain.translate(&p.timer).ok().map(|l| l.number), console, rtc: p.rtc.and_then(device) }
+    Chip { gicd, gicc, domain, timer: p.timer, timer_line, console, rtc: p.rtc.and_then(|regs| device(regs, RTC_SIZE)) }
 }
 
 /// Wait for the next interrupt. Interrupts stay masked in the kernel: `wfi`

@@ -11,7 +11,9 @@
 //! transfers that are not whole blocks, and transfers at the end of the
 //! device. When IRQNAME is given, the count of that row of
 //! `/proc/interrupts` must have risen by at least the number of requests
-//! made, because a request blocks its caller until its own interrupt.
+//! made: the device interrupted for each. That alone does not show that the
+//! requests waited for their interrupts (a device raises its line whoever
+//! collects the result); the `masked` mode shows that.
 //!
 //! `masked DEV:IRQNAME`: the negative control, booted with
 //! `mos.irq_off=IRQNAME`. A child reads one sector. [`MASKED_WAIT_MS`] later

@@ -150,10 +150,16 @@ multiple queues per device. The interfaces must allow each of them later.
   queried through the file.
 - BL-24: A request with no completion after 30 seconds is given up (BL-12)
   and the call fails with an I/O error. A signal does not end the wait,
-  except the one that cannot be caught: the task dies, its request stays in
-  flight, and when the completion arrives it is discarded and its buffer
-  returned to the device. When every buffer of the device is in use, a
-  further caller waits without a request in flight until one is returned.
+  except the one that cannot be caught. A request belongs to the call that
+  made it: when the call ends without its completion (the task dies, or the
+  file is closed or replaced under the call), the request stays in flight
+  with nobody waiting; when its completion arrives it is discarded and its
+  buffer returned to the device, and the task's next call starts a request
+  of its own. Because nobody waits for such a request, each new request
+  first collects what has completed, and gives the device up if one of
+  them has run past the time limit. When every buffer of the device is in
+  use, a further caller waits without a request in flight until one is
+  returned. A buffer is cleared each time it is handed out.
 
 ## Testing
 
