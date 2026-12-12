@@ -26,9 +26,20 @@ check:
 coverage:
     scripts/coverage.sh {{coverage_floor}}
 
-# boot under QEMU and run the in-tree programs from the initramfs
+# The second script feeds console input from the host over a FIFO and checks
+# that it arrives through the UART receive interrupt.
+
+# boot under QEMU: the in-tree programs, then the console receive interrupt
 qemu-test arch: (build arch)
     scripts/qemu-test.sh {{arch}}
+    scripts/qemu-irq-test.sh {{arch}}
+
+# What replaces the CI boots for now: GitHub Actions runs format, lint, tests
+# and coverage only (see .github/workflows/ci.yml).
+
+# the whole gate, locally: check, test, coverage and the QEMU boots of both architectures
+gate: check test coverage (qemu-test "x86_64") (qemu-test "aarch64")
+    @echo "gate: ok"
 
 # boot under QEMU with the serial console on this terminal
 run arch cmdline="init=/bin/mos-run -- /bin/selftest": (build arch)

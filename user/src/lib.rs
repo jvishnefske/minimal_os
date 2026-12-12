@@ -44,6 +44,10 @@ pub mod nr {
     pub const GETRANDOM: usize = 318;
     pub const ARCH_PRCTL: usize = 158;
     pub const REBOOT: usize = 169;
+    pub const EPOLL_CTL: usize = 233;
+    pub const PPOLL: usize = 271;
+    pub const EPOLL_PWAIT: usize = 281;
+    pub const EPOLL_CREATE1: usize = 291;
 }
 
 /// Syscall numbers.
@@ -80,6 +84,10 @@ pub mod nr {
     pub const PIPE2: usize = 59;
     pub const GETRANDOM: usize = 278;
     pub const REBOOT: usize = 142;
+    pub const EPOLL_CREATE1: usize = 20;
+    pub const EPOLL_CTL: usize = 21;
+    pub const EPOLL_PWAIT: usize = 22;
+    pub const PPOLL: usize = 73;
 }
 
 /// `AT_FDCWD`.

@@ -26,3 +26,9 @@ name = "mos-run"
 path = "src/bin/mos-run.rs"
 test = false
 bench = false
+
+[[bin]]
+name = "irqtest"
+path = "src/bin/irqtest.rs"
+test = false
+bench = false

@@ -30,4 +30,5 @@ else
     cp "$bin/mos-kernel" "$out/kernel"
 fi
 cargo run --quiet --release -p xtask -- initramfs "$out/test.cpio" \
-    "/bin/hello=$bin/hello" "/bin/selftest=$bin/selftest" "/bin/mos-run=$bin/mos-run" /tmp/
+    "/bin/hello=$bin/hello" "/bin/selftest=$bin/selftest" "/bin/mos-run=$bin/mos-run" \
+    "/bin/irqtest=$bin/irqtest" /tmp/
