@@ -714,11 +714,14 @@ impl<H: Hal> Kernel<H> {
             Trap::Irq => preempt = self.hal.now_ns().saturating_sub(self.slice_start) >= SLICE_NS,
             Trap::Fault { signo, addr } => self.send_thread_signal(tid, signo, SigInfo { code: 1, value: addr, status: 0, forced: true }),
         }
-        if preempt {
-            // whoever runs next, this thread included, starts a new slice
+        let running = self.threads.get(&tid).is_some_and(|t| t.state == State::Running);
+        if preempt || (!running && self.slice_owner == Some(tid)) {
+            // The slice is over: used up, or its owner blocked or is gone
+            // (time spent blocked is not part of a slice). Whoever runs
+            // next, this thread included, starts a new one.
             self.slice_owner = None;
         }
-        if self.threads.get(&tid).is_some_and(|t| t.state == State::Running) {
+        if running {
             self.make_ready(tid, !preempt);
         }
     }

@@ -81,15 +81,18 @@ QEMU tests are the boots of `scripts/qemu-irq-test.sh` and
     `pic_spurious_lines_get_no_end_of_interrupt`,
     `pic_lines_are_ended_specifically`,
     `gic_special_intids_are_not_interrupts`.
-  - QEMU: `irq-wake` (timer and uart counted on their own lines, no spurious
-    or unknown interrupts in a normal boot).
+  - QEMU: `irq-wake` and `irq-masked` (timer and uart counted on their own
+    lines; the spurious and unknown counts must be 0 in a normal boot).
 - **IRQ-2 Console receive ring.** The console interrupt handler empties the
   UART (which is what withdraws the interrupt) into a ring of 1024 bytes
   owned by the core, which feeds the tty line discipline. It never blocks:
   when the tty (64 KiB) and the ring are both full, bytes are dropped and
   counted; reading makes room and the ring's contents follow in order.
+  A terminal flush (`TCSETSF`) discards the ring's contents with the rest
+  of the unread input.
   - Host: `the_ring_is_first_in_first_out_and_wraps`,
-    `a_full_ring_drops_and_counts`, `console_overflow_drops_and_counts`.
+    `a_full_ring_drops_and_counts`, `console_overflow_drops_and_counts`,
+    `a_terminal_flush_discards_the_ring_too`.
   - QEMU: `irq-wake` (bytes received by the handler equal the bytes the host
     sent, none dropped).
 - **IRQ-3 Input wakes readers; nothing polls.** A thread blocked in `read`,
@@ -105,7 +108,9 @@ QEMU tests are the boots of `scripts/qemu-irq-test.sh` and
   - QEMU: `irq-wake` (the host sends each line a second after the guest's
     marker; the guest checks it was blocked for at least 500 ms and that the
     uart count rose) and `irq-masked` (the negative control: the line is
-    never delivered or echoed while at least 1000 timer interrupts pass).
+    never delivered or echoed during the guest's full 3 s wait, in which at
+    least 1000 timer interrupts pass; the script checks the guest was still
+    waiting a second after it sent the bytes).
 - **IRQ-4 Counters.** `/proc/interrupts` shows a count per registered line,
   the spurious and unknown counts, and the bytes the console handler
   received and dropped.
@@ -113,11 +118,12 @@ QEMU tests are the boots of `scripts/qemu-irq-test.sh` and
     `the_report_lists_every_counter`.
   - QEMU: `irq-wake`, `irq-masked` (both print the file before and after).
 - **IRQ-5 Preemption.** A thread that never traps of its own accord loses
-  the CPU when its 10 ms time slice is over. A slice belongs to a thread: it
-  carries on across interrupts and starts anew when another thread gets the
-  CPU or after a preemption.
+  the CPU when its 10 ms time slice is over, and not before. A slice belongs
+  to a thread: it carries on across interrupts and ends when the thread is
+  preempted, blocks or exits, or when another thread gets the CPU.
   - Host: `a_spinning_thread_is_preempted_by_the_tick`,
-    `any_interrupt_from_user_mode_can_end_a_time_slice`.
+    `any_interrupt_from_user_mode_can_end_a_time_slice`,
+    `time_blocked_does_not_count_against_the_slice`.
   - QEMU: `selftest` ("a spinning process is preempted").
 
 ### Limitations
@@ -129,6 +135,14 @@ QEMU tests are the boots of `scripts/qemu-irq-test.sh` and
   message-signalled interrupts.
 - Two sources only. Device interrupt numbers are compiled in, not read from
   the device tree or ACPI.
+- On x86_64 a vector that is not an 8259 line (48 and above) is counted as
+  unknown when it arrives from user mode but is treated as a kernel fault
+  when it arrives during the idle wait. No device of the `pc` machine
+  without an APIC raises one.
+- The register sequences of the machine layer (8259 in-service read, slave
+  EOI and cascade unmask, the GIC priority, target and configuration
+  writes) have no host test; the QEMU boots cover only the paths a normal
+  boot takes.
 - The UART FIFOs are left as the machine set them (off under QEMU), so the
   console interrupts once per byte. Turning a FIFO on resets it, which would
   drop input that arrived before the kernel started.
