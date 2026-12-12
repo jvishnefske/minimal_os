@@ -1,12 +1,8 @@
-# Format, lint, host unit tests and coverage, on every push and pull request.
-#
-# The QEMU boot tests are NOT run here for now: this is a private repository
-# and the account has no GitHub Actions budget, and the two boot jobs are the
-# expensive part. They moved to qemu.yml (manual, `workflow_dispatch`) and
-# are run locally before every merge with `just qemu-test x86_64` and
-# `just qemu-test aarch64`; `just gate` runs everything in this file plus
-# both boots. This is temporary: when there is Actions budget again, move
-# the job in qemu.yml back into this file.
+# On every push and pull request: format, lint, host unit tests and coverage,
+# the QEMU boot tests of both architectures, and rust-std's userland on the
+# kernel (its example programs, std's own test suite under both panic
+# strategies, and embassy). Everything runs under QEMU's TCG: the tests do
+# not ask for KVM.
 name: CI
 
 on:
@@ -57,3 +53,48 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: nix develop -c just coverage
+
+  qemu:
+    name: QEMU ${{ matrix.arch }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: nix develop -c just qemu-test ${{ matrix.arch }}
+
+  # rust-std's examples and embassy-demo on the kernel; the programs are
+  # built by the flake with rust-std's pinned nightly
+  userland:
+    name: Userland ${{ matrix.arch }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: nix develop -c just std-harness ${{ matrix.arch }}
+      - run: nix develop -c just embassy-test ${{ matrix.arch }}
+
+  # std's own integration tests (rust-std's apps/stdtests), one test
+  # executable per boot
+  stdtests:
+    name: std tests ${{ matrix.arch }} panic=${{ matrix.panic }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+        panic: [abort, unwind]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: nix develop -c just stdtests ${{ matrix.arch }} ${{ matrix.panic }}

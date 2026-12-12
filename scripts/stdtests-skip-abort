@@ -1,0 +1,17 @@
+# Tests of std's suite that scripts/stdtests.sh skips under panic=abort
+# (rust-std's harness/tests/stdtests.rs skips the same). The first ten
+# expect a panic on another thread, or in a LazyLock initializer, to be
+# caught, which panic=abort cannot do: they fail the same way on
+# x86_64-unknown-linux-gnu with -Zpanic-abort-tests, and pass here under
+# panic=unwind. The last takes 2^30 read locks: too slow under QEMU's TCG.
+lazy_lock::lazy_lock_deref_mut_panic
+mpmc::oneshot_multi_task_recv_then_close
+mpmc::oneshot_multi_thread_send_close_stress
+mpmc::oneshot_single_thread_recv_chan_close
+mpsc::oneshot_multi_task_recv_then_close
+mpsc::oneshot_multi_thread_send_close_stress
+mpsc::oneshot_single_thread_recv_chan_close
+mpsc_sync::oneshot_multi_task_recv_then_close
+mpsc_sync::oneshot_multi_thread_send_close_stress
+mpsc_sync::oneshot_single_thread_recv_chan_close
+rwlock::test_rwlock_max_readers

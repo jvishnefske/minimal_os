@@ -35,6 +35,8 @@ test initramfs; the serial console is the terminal.
   timer, PL011, virtio-mmio slots).
 - `user/` (`mos-user`): the test userland on raw syscalls: `hello`,
   `selftest`, `mos-run` (a test init), `irqtest` and `blktest`.
+- `apps/`: programs built on rust-std's std, in a workspace of their own:
+  `embassy-demo` (embassy on std).
 - `xtask/`: packs the test initramfs.
 - `scripts/`: build, QEMU and test drivers behind the `just` recipes.
 
@@ -80,17 +82,39 @@ from the initramfs, block I/O on a RAM disk and, on aarch64, on a virtio disk
 with and without its interrupt (`scripts/qemu-test.sh`), then the console
 receive interrupt with input fed from the host (`scripts/qemu-irq-test.sh`).
 
-GitHub Actions runs Format, Lint, Tests and Coverage on every push and pull
-request. It does not run the QEMU boots for now: the repository is private
-and the account has no Actions budget. Until that changes, `just gate` on a
-developer machine is the gate, and a branch is merged only after both
-`qemu-test` runs passed locally. The boot jobs are kept in
-`.github/workflows/qemu.yml` and can be started by hand
-(`gh workflow run qemu.yml --ref BRANCH`).
+### rust-std and embassy on the kernel
 
-Two more harnesses need programs from outside the repository:
-`just std-harness ARCH` runs the example programs of `rust-std`, and
-`just mw-test ARCH MW` boots a multicall userland as PID 1.
+These run programs built with [rust-std](https://github.com/jvishnefske/rust-std)
+(the real Rust std on `*-unknown-linux-none`, no libc) on the kernel; the
+flake builds them with rust-std's pinned nightly:
+
+```bash
+just std-harness x86_64      # rust-std's example programs, with its harness's expectations
+just stdtests x86_64 abort   # std's own test suite, every test in a child process
+just stdtests x86_64 unwind  # the same with panic=unwind, every test on a thread
+just embassy-test x86_64     # apps/embassy-demo: embassy's executor, timers and channels
+just userland x86_64         # all four
+```
+
+`just stdtests` boots once per test executable of std's
+`library/std/tests` (25 of them, some 430 tests: threads, sync, time,
+processes, pipes, env, fs paths). The tests skipped are listed with the
+reason in `scripts/stdtests-skip-*`; rust-std's own harness skips the same.
+
+`apps/embassy-demo` runs embassy's std executor and std time driver
+(`embassy-executor`, `embassy-time`, `embassy-sync`, `embassy-futures`, the
+releases middleware's firmware uses) as an ordinary static program: one-shot
+timers, a ticker, a bounded channel between tasks, a std thread waking the
+parked executor, timeouts and `select`, and 16 tasks on one time driver;
+`embassy-demo shell` serves a command loop on standard input, which
+`just embassy-test` also drives over the serial console.
+
+`just mw-test ARCH MW` boots middleware's multicall `mw` (its init and
+shell, built with rust-std) as PID 1 and drives the shell and its applets.
+
+GitHub Actions runs all of the above but `mw-test` on every push and pull
+request (`.github/workflows/ci.yml`); `just gate` is the in-tree part of it
+for a developer machine.
 
 ## License
 

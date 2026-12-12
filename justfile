@@ -21,6 +21,8 @@ check:
     cargo clippy -p mos-kernel -p mos-user --target x86_64-unknown-none -- -D warnings
     cargo clippy -p mos-kernel -p mos-user --target aarch64-unknown-none-softfloat -- -D warnings
     shellcheck scripts/*.sh
+    cargo fmt --manifest-path apps/Cargo.toml --all --check
+    cargo clippy --manifest-path apps/Cargo.toml --all-targets -- -D warnings
 
 # line coverage of the host tests, failing below the floor
 coverage:
@@ -52,6 +54,18 @@ std-harness arch: (build arch)
 # the same programs on host Linux: the baseline
 std-harness-host arch:
     MOS_HOST=1 scripts/std-harness.sh {{arch}} "$(nix build --no-link --print-out-paths .#rust-std-examples-{{arch}})/bin"
+
+# embassy's executor, timers and channels on rust-std, as a program on the kernel (apps/embassy-demo)
+embassy-test arch: (build arch)
+    scripts/embassy-test.sh {{arch}} "$(nix build --no-link --print-out-paths .#apps-{{arch}})/bin"
+
+# std's own test suite on the kernel, one test executable per boot (panic: abort | unwind)
+stdtests arch panic="abort": (build arch)
+    scripts/stdtests.sh {{arch}} "$(nix build --no-link --print-out-paths .#stdtests-{{panic}}-{{arch}})/bin" $(grep -v '^#' scripts/stdtests-skip-{{panic}})
+
+# rust-std on the kernel: its examples, std's own tests under both panic strategies, and embassy
+userland arch: (std-harness arch) (stdtests arch "abort") (stdtests arch "unwind") (embassy-test arch)
+    @echo "userland {{arch}}: ok"
 
 # the middleware multicall binary as PID 1 (mw: path of the static executable)
 mw-test arch mw: (build arch)
