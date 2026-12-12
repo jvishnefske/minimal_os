@@ -1,0 +1,497 @@
+path	group	kind	lines	code_lines	unsafe	bindings	spdx	maintainers	kernel_deps
+drivers/android/binder/allocation.rs	drivers/android/binder	driver	612	437	13	1	GPL-2.0	ANDROID DRIVERS	alloc,bindings,current,fs,prelude,sync,transmute,uaccess,uapi
+drivers/android/binder/context.rs	drivers/android/binder	driver	175	136	1	0	GPL-2.0	ANDROID DRIVERS	alloc,error,new_mutex,prelude,security,str,sync,task
+drivers/android/binder/debug.rs	drivers/android/binder	driver	76	58	0	0	GPL-2.0	ANDROID DRIVERS	bits,current,impl_flags,pr_info,prelude,sync
+drivers/android/binder/deferred_close.rs	drivers/android/binder	driver	204	73	14	13	GPL-2.0	ANDROID DRIVERS	alloc,bindings,current,prelude
+drivers/android/binder/defs.rs	drivers/android/binder	driver	184	152	5	0	GPL-2.0	ANDROID DRIVERS	macros,transmute,uapi
+drivers/android/binder/error.rs	drivers/android/binder	driver	89	70	0	0	GPL-2.0	ANDROID DRIVERS	alloc,fmt,fs,prelude
+drivers/android/binder/freeze.rs	drivers/android/binder	driver	456	362	0	0	GPL-2.0	ANDROID DRIVERS	alloc,list,prelude,rbtree,seq_file,seq_print,sync,uaccess,warn_on
+drivers/android/binder/netlink.rs	drivers/android/binder	driver	117	79	0	0	((GPL-2.0 WITH Linux-syscall-note) OR BSD-3-Clause)	ANDROID DRIVERS	alloc,module,net,prelude,uapi
+drivers/android/binder/node.rs	drivers/android/binder	driver	1174	877	4	1	GPL-2.0	ANDROID DRIVERS	bindings,list,new_spinlock,prelude,seq_file,seq_print,sync,uapi
+drivers/android/binder/node/wrapper.rs	drivers/android/binder	driver	110	81	0	0	GPL-2.0	ANDROID DRIVERS	list,prelude,seq_file,seq_print,sync
+drivers/android/binder/page_range.rs	drivers/android/binder	driver	775	426	76	28	GPL-2.0	ANDROID DRIVERS	bindings,current,error,ffi,mm,new_mutex,new_spinlock,page,prelude,str,sync,task,transmute,types,uaccess
+drivers/android/binder/process.rs	drivers/android/binder	driver	1872	1431	6	3	GPL-2.0	ANDROID DRIVERS	alloc,bindings,bits,cred,current,error,fs,id_pool,impl_flags,impl_has_work,ioctl,list,mm,new_condvar,new_spinlock,new_work,page,prelude,rbtree,seq_file,seq_print,static_lock_class,sync,task,time,uaccess,uapi,warn_on,workqueue
+drivers/android/binder/range_alloc/array.rs	drivers/android/binder	driver	281	200	0	0	GPL-2.0	ANDROID DRIVERS	page,prelude,seq_file,seq_print,task
+drivers/android/binder/range_alloc/mod.rs	drivers/android/binder	driver	329	263	0	0	GPL-2.0	ANDROID DRIVERS	page,prelude,seq_file,task
+drivers/android/binder/range_alloc/tree.rs	drivers/android/binder	driver	488	379	0	0	GPL-2.0	ANDROID DRIVERS	page,prelude,rbtree,seq_file,seq_print,task
+drivers/android/binder/rust_binder_main.rs	drivers/android/binder	driver	626	462	44	21	GPL-2.0	ANDROID DRIVERS	Module,ThisModule,alloc,bindings,error,ffi,fs,list,mm,module,net,prelude,seq_file,seq_print,str,sync,task,transmute,types,uaccess
+drivers/android/binder/stats.rs	drivers/android/binder	driver	89	65	6	0	GPL-2.0	ANDROID DRIVERS	ioctl,seq_file,seq_print,str,sync
+drivers/android/binder/thread.rs	drivers/android/binder	driver	1762	1361	7	1	GPL-2.0	ANDROID DRIVERS	bindings,bits,current,fs,impl_flags,list,new_condvar,new_spinlock,prelude,security,seq_file,seq_print,sync,task,uaccess,uapi
+drivers/android/binder/trace.rs	drivers/android/binder	driver	107	79	22	1	GPL-2.0	ANDROID DRIVERS	bindings,error,ffi,task,tracepoint
+drivers/android/binder/transaction.rs	drivers/android/binder	driver	590	488	0	1	GPL-2.0	ANDROID DRIVERS	bindings,error,impl_flags,list,net,new_spinlock,prelude,seq_file,seq_print,sync,task,time,types,uapi
+drivers/block/rnull/configfs.rs	drivers/block/rnull	driver	261	214	0	0	GPL-2.0	BLOCK LAYER DEVICE DRIVER API [RUST]	block,configfs,configfs_attrs,error,fmt,new_mutex,page,prelude,str,sync
+drivers/block/rnull/rnull.rs	drivers/block/rnull	driver	100	76	0	0	GPL-2.0	BLOCK LAYER DEVICE DRIVER API [RUST]	InPlaceModule,block,configfs,error,prelude,sync
+drivers/cpufreq/rcpufreq_dt.rs	drivers/cpufreq	driver	228	162	3	0	GPL-2.0	CPU FREQUENCY SCALING FRAMEWORK	clk,cpu,cpufreq,cpumask,device,error,kvec,macros,module_platform_driver,of,of_device_table,opp,platform,prelude,str,sync
+drivers/gpu/drm/drm_panic_qr.rs	drivers/gpu/drm	driver	1016	787	5	0	MIT	DRM PANIC QR CODE	ffi,prelude
+drivers/gpu/drm/nova/driver.rs	drivers/gpu/drm/nova	driver	88	70	1	0	GPL-2.0	DRM DRIVER FOR NVIDIA GPUS [RUST]	auxiliary,auxiliary_device_table,declare_drm_ioctls,device,drm,prelude,sync
+drivers/gpu/drm/nova/file.rs	drivers/gpu/drm/nova	driver	77	59	0	0	GPL-2.0	DRM DRIVER FOR NVIDIA GPUS [RUST]	alloc,auxiliary,device,drm,pci,prelude,uapi
+drivers/gpu/drm/nova/gem.rs	drivers/gpu/drm/nova	driver	51	39	0	0	GPL-2.0	DRM DRIVER FOR NVIDIA GPUS [RUST]	drm,page,prelude,sync
+drivers/gpu/drm/nova/nova.rs	drivers/gpu/drm/nova	driver	17	11	0	0	GPL-2.0	DRM DRIVER FOR NVIDIA GPUS [RUST]	module_auxiliary_driver
+drivers/gpu/drm/tyr/driver.rs	drivers/gpu/drm/tyr	driver	237	178	2	0	GPL-2.0 or MIT	ARM MALI TYR DRM DRIVER	clk,declare_drm_ioctls,device,dma,drm,io,new_mutex,of,of_device_table,platform,prelude,regulator,sizes,sync,time
+drivers/gpu/drm/tyr/file.rs	drivers/gpu/drm/tyr	driver	65	54	0	0	GPL-2.0 or MIT	ARM MALI TYR DRM DRIVER	drm,prelude,uaccess,uapi
+drivers/gpu/drm/tyr/fw.rs	drivers/gpu/drm/tyr	driver	321	245	0	0	GPL-2.0 or MIT	ARM MALI TYR DRM DRIVER	device,drm,firmware,io,num,prelude,register,str,sync,time
+drivers/gpu/drm/tyr/fw/parser.rs	drivers/gpu/drm/tyr	driver	588	418	0	0	GPL-2.0 or MIT	ARM MALI TYR DRM DRIVER	bits,device,prelude,sizes
+drivers/gpu/drm/tyr/gem.rs	drivers/gpu/drm/tyr	driver	160	107	0	0	GPL-2.0 or MIT	ARM MALI TYR DRM DRIVER	drm,prelude,sync
+drivers/gpu/drm/tyr/gpu.rs	drivers/gpu/drm/tyr	driver	175	138	1	0	GPL-2.0 or MIT	ARM MALI TYR DRM DRIVER	device,io,prelude,time,transmute,uapi
+drivers/gpu/drm/tyr/mmu.rs	drivers/gpu/drm/tyr	driver	120	77	0	0	GPL-2.0 or MIT	ARM MALI TYR DRM DRIVER	device,new_mutex,prelude,sync
+drivers/gpu/drm/tyr/mmu/address_space.rs	drivers/gpu/drm/tyr	driver	511	333	1	0	GPL-2.0 or MIT	ARM MALI TYR DRM DRIVER	device,error,io,iommu,num,prelude,sizes,sync,time
+drivers/gpu/drm/tyr/regs.rs	drivers/gpu/drm/tyr	driver	1779	1094	0	0	GPL-2.0 or MIT	ARM MALI TYR DRM DRIVER	num,prelude,register,uapi
+drivers/gpu/drm/tyr/slot.rs	drivers/gpu/drm/tyr	driver	404	231	0	0	GPL-2.0 or MIT	ARM MALI TYR DRM DRIVER	prelude,sync,warn_on
+drivers/gpu/drm/tyr/tyr.rs	drivers/gpu/drm/tyr	driver	26	17	0	0	GPL-2.0 or MIT	ARM MALI TYR DRM DRIVER	module_platform_driver
+drivers/gpu/drm/tyr/vm.rs	drivers/gpu/drm/tyr	driver	950	666	2	0	GPL-2.0 or MIT	ARM MALI TYR DRM DRIVER	device,drm,fmt,impl_flags,io,iommu,new_mutex,prelude,sizes,sync,uapi
+drivers/gpu/nova-core/driver.rs	drivers/gpu/nova-core	driver	100	78	1	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	auxiliary,device,pci,pci_device_table,prelude,sizes,sync,types
+drivers/gpu/nova-core/falcon.rs	drivers/gpu/nova-core	driver	768	503	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	device,dma,io,prelude,time
+drivers/gpu/nova-core/falcon/fsp.rs	drivers/gpu/nova-core	driver	188	117	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	io,prelude,sizes,time
+drivers/gpu/nova-core/falcon/gsp.rs	drivers/gpu/nova-core	driver	81	60	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	io,prelude,time
+drivers/gpu/nova-core/falcon/hal.rs	drivers/gpu/nova-core	driver	101	55	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	prelude
+drivers/gpu/nova-core/falcon/hal/ga102.rs	drivers/gpu/nova-core	driver	183	149	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	device,io,prelude,time
+drivers/gpu/nova-core/falcon/hal/tu102.rs	drivers/gpu/nova-core	driver	83	66	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	io,prelude,time
+drivers/gpu/nova-core/falcon/sec2.rs	drivers/gpu/nova-core	driver	22	14	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	io
+drivers/gpu/nova-core/fb.rs	drivers/gpu/nova-core	driver	344	254	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	device,dma,fmt,io,page,prelude,ptr,sizes
+drivers/gpu/nova-core/fb/hal.rs	drivers/gpu/nova-core	driver	56	33	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	prelude
+drivers/gpu/nova-core/fb/hal/ga100.rs	drivers/gpu/nova-core	driver	89	63	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	io,num,prelude
+drivers/gpu/nova-core/fb/hal/ga102.rs	drivers/gpu/nova-core	driver	54	39	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	io,prelude
+drivers/gpu/nova-core/fb/hal/gb100.rs	drivers/gpu/nova-core	driver	125	90	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	io,num,prelude,ptr,sizes
+drivers/gpu/nova-core/fb/hal/gb202.rs	drivers/gpu/nova-core	driver	86	61	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	io,num,prelude,sizes
+drivers/gpu/nova-core/fb/hal/gh100.rs	drivers/gpu/nova-core	driver	77	55	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	io,num,prelude,sizes
+drivers/gpu/nova-core/fb/hal/tu102.rs	drivers/gpu/nova-core	driver	90	66	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	io,prelude,sizes
+drivers/gpu/nova-core/fb/regs.rs	drivers/gpu/nova-core	driver	155	92	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	io,sizes
+drivers/gpu/nova-core/firmware.rs	drivers/gpu/nova-core	driver	376	255	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	firmware,prelude
+drivers/gpu/nova-core/firmware/booter.rs	drivers/gpu/nova-core	driver	241	178	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	device,dma,prelude
+drivers/gpu/nova-core/firmware/fsp.rs	drivers/gpu/nova-core	driver	122	81	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	device,dma,prelude
+drivers/gpu/nova-core/firmware/fwsec.rs	drivers/gpu/nova-core	driver	408	306	11	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	device,prelude,transmute
+drivers/gpu/nova-core/firmware/fwsec/bootloader.rs	drivers/gpu/nova-core	driver	309	211	1	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	device,dma,io,prelude,ptr,sizes,transmute
+drivers/gpu/nova-core/firmware/gsp.rs	drivers/gpu/nova-core	driver	167	112	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	device,dma,firmware,prelude,scatterlist,str
+drivers/gpu/nova-core/firmware/riscv.rs	drivers/gpu/nova-core	driver	54	36	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	device,dma,firmware,prelude
+drivers/gpu/nova-core/firmware/tlv.rs	drivers/gpu/nova-core	driver	262	147	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	device,firmware,prelude,str
+drivers/gpu/nova-core/fsp.rs	drivers/gpu/nova-core	driver	550	392	7	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	device,dma,error,impl_flags,io,num,prelude,ptr,sizes,time,transmute
+drivers/gpu/nova-core/fsp/hal.rs	drivers/gpu/nova-core	driver	36	23	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	
+drivers/gpu/nova-core/fsp/hal/gb100.rs	drivers/gpu/nova-core	driver	29	19	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	sizes
+drivers/gpu/nova-core/fsp/hal/gb202.rs	drivers/gpu/nova-core	driver	34	25	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	io,sizes
+drivers/gpu/nova-core/fsp/hal/gh100.rs	drivers/gpu/nova-core	driver	39	28	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	io,sizes
+drivers/gpu/nova-core/gpu.rs	drivers/gpu/nova-core	driver	416	295	1	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	device,dma,error,fmt,io,macros,num,pci,prelude,sizes
+drivers/gpu/nova-core/gpu/hal.rs	drivers/gpu/nova-core	driver	39	27	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	dma,prelude
+drivers/gpu/nova-core/gpu/hal/gh100.rs	drivers/gpu/nova-core	driver	34	23	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	dma,prelude
+drivers/gpu/nova-core/gpu/hal/tu102.rs	drivers/gpu/nova-core	driver	100	45	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	dma,io,prelude,time
+drivers/gpu/nova-core/gsp.rs	drivers/gpu/nova-core	driver	226	153	1	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	debugfs,device,dma,io,pci,prelude
+drivers/gpu/nova-core/gsp/boot.rs	drivers/gpu/nova-core	driver	148	106	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	bits,io,prelude,time,types
+drivers/gpu/nova-core/gsp/cmdq.rs	drivers/gpu/nova-core	driver	858	434	5	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	device,dma,io,new_mutex,prelude,ptr,sync,time,transmute
+drivers/gpu/nova-core/gsp/cmdq/continuation.rs	drivers/gpu/nova-core	driver	307	233	2	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	prelude,transmute
+drivers/gpu/nova-core/gsp/commands.rs	drivers/gpu/nova-core	driver	307	229	1	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	device,pci,prelude,transmute
+drivers/gpu/nova-core/gsp/fw.rs	drivers/gpu/nova-core	driver	1018	703	32	128	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	bitfield,dma,error,io,prelude,ptr,sizes,transmute
+drivers/gpu/nova-core/gsp/fw/commands.rs	drivers/gpu/nova-core	driver	219	145	9	14	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	device,pci,prelude,transmute
+drivers/gpu/nova-core/gsp/fw/r570_144.rs	drivers/gpu/nova-core	driver	31	18	1	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	ffi,prelude
+drivers/gpu/nova-core/gsp/fw/r570_144/bindings.rs	drivers/gpu/nova-core	driver	1060	1058	16	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	
+drivers/gpu/nova-core/gsp/hal.rs	drivers/gpu/nova-core	driver	88	56	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	prelude
+drivers/gpu/nova-core/gsp/hal/ga102.rs	drivers/gpu/nova-core	driver	14	8	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	
+drivers/gpu/nova-core/gsp/hal/gh100.rs	drivers/gpu/nova-core	driver	186	132	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	device,dma,io,prelude,time,types
+drivers/gpu/nova-core/gsp/hal/tu102.rs	drivers/gpu/nova-core	driver	335	257	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	device,dma,io,prelude,types
+drivers/gpu/nova-core/gsp/regs.rs	drivers/gpu/nova-core	driver	22	12	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	io
+drivers/gpu/nova-core/gsp/sequencer.rs	drivers/gpu/nova-core	driver	385	300	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	device,dma,io,prelude,time,transmute
+drivers/gpu/nova-core/mctp.rs	drivers/gpu/nova-core	driver	90	54	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	bitfield,pci,prelude
+drivers/gpu/nova-core/nova_core.rs	drivers/gpu/nova-core	driver	77	54	2	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	InPlaceModule,ModuleMetadata,ThisModule,debugfs,driver,module_firmware,pci,prelude
+drivers/gpu/nova-core/num.rs	drivers/gpu/nova-core	driver	297	174	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	build_assert,error,macros,num,prelude
+drivers/gpu/nova-core/regs.rs	drivers/gpu/nova-core	driver	520	334	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	fmt,io,prelude,sizes,time
+drivers/gpu/nova-core/sbuffer.rs	drivers/gpu/nova-core	driver	224	120	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	alloc,prelude
+drivers/gpu/nova-core/vbios.rs	drivers/gpu/nova-core	driver	978	664	1	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	device,io,prelude,ptr,register,sizes,sync
+drivers/gpu/nova-core/vgpu.rs	drivers/gpu/nova-core	driver	91	65	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	device,pci,prelude
+drivers/gpu/nova-core/vgpu/hal.rs	drivers/gpu/nova-core	driver	25	19	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	
+drivers/gpu/nova-core/vgpu/hal/gb202.rs	drivers/gpu/nova-core	driver	15	9	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	
+drivers/gpu/nova-core/vgpu/hal/tu102.rs	drivers/gpu/nova-core	driver	15	9	0	0	GPL-2.0	CORE DRIVER FOR NVIDIA GPUS [RUST]	
+drivers/net/phy/ax88796b_rust.rs	drivers/net/phy	driver	133	93	0	0	GPL-2.0	ASIX PHY DRIVER [RUST]	module_phy_driver,net,prelude,uapi
+drivers/net/phy/qt2025.rs	drivers/net/phy	driver	110	70	0	0	GPL-2.0	APPLIED MICRO QT2025 PHY DRIVER	error,firmware,io,module_phy_driver,net,prelude,sizes,time
+drivers/pwm/pwm_th1520.rs	drivers/pwm	driver	367	275	0	0	GPL-2.0	RISC-V THEAD SoC SUPPORT	clk,device,io,module_pwm_platform_driver,of,of_device_table,platform,prelude,pwm,time
+lib/find_bit_benchmark_rust.rs	lib	other	104	79	1	1	GPL-2.0	BITMAP API [RUST]	Module,ThisModule,alloc,bindings,bitmap,error,pr_cont,pr_err,prelude,time
+mm/kasan/kasan_test_rust.rs	mm/kasan	other	22	12	1	0	GPL-2.0	KASAN	prelude
+rust/bindings/lib.rs	rust (crate glue)	glue	85	57	2	0	GPL-2.0	RUST	
+rust/build_error.rs	rust (crate glue)	glue	31	8	0	0	GPL-2.0	RUST	
+rust/compiler_builtins.rs	rust (crate glue)	glue	107	74	0	0	GPL-2.0	RUST	
+rust/ffi.rs	rust (crate glue)	glue	50	25	0	0	GPL-2.0	RUST	
+rust/kernel/acpi.rs	rust/kernel/acpi	kernel-crate	55	36	2	4	GPL-2.0	ACPI	bindings,device_id,module_device_table,prelude
+rust/kernel/alloc.rs	rust/kernel/alloc	kernel-crate	273	99	6	9	GPL-2.0	RUST [ALLOC]	prelude
+rust/kernel/alloc/allocator.rs	rust/kernel/alloc	kernel-crate	323	162	16	5	GPL-2.0	RUST [ALLOC]	bindings,ffi,page,prelude
+rust/kernel/alloc/allocator/iter.rs	rust/kernel/alloc	kernel-crate	100	47	3	0	GPL-2.0	RUST [ALLOC]	page
+rust/kernel/alloc/kbox.rs	rust/kernel/alloc	kernel-crate	758	336	43	0	GPL-2.0	RUST [ALLOC]	fmt,page,prelude,types
+rust/kernel/alloc/kvec.rs	rust/kernel/alloc	kernel-crate	1688	733	55	1	GPL-2.0	RUST [ALLOC]	fmt,page,prelude
+rust/kernel/alloc/kvec/errors.rs	rust/kernel/alloc	kernel-crate	66	46	0	0	GPL-2.0	RUST [ALLOC]	fmt,prelude
+rust/kernel/alloc/layout.rs	rust/kernel/alloc	kernel-crate	121	56	2	0	GPL-2.0	RUST [ALLOC]	
+rust/kernel/auxiliary.rs	rust/kernel/auxiliary	kernel-crate	587	300	52	26	GPL-2.0	AUXILIARY BUS DRIVER	ThisModule,bindings,container_of,device,device_id,driver,error,impl_device_context_deref,impl_device_context_into_aref,module_device_table,module_driver,prelude,sync,types
+rust/kernel/bitfield.rs	rust/kernel/bitfield	kernel-crate	865	457	1	0	GPL-2.0	RUST [BITFIELD]	bits,error,fmt,macros,num,prelude
+rust/kernel/bitmap.rs	rust/kernel/bitmap	kernel-crate	620	313	25	13	GPL-2.0	BITMAP API [RUST]	alloc,bindings,pr_err
+rust/kernel/bits.rs	rust/kernel/bits	kernel-crate	205	72	0	0	GPL-2.0	RUST	prelude
+rust/kernel/block.rs	rust/kernel/block	kernel-crate	18	5	0	4	GPL-2.0	BLOCK LAYER DEVICE DRIVER API [RUST]	
+rust/kernel/block/mq.rs	rust/kernel/block	kernel-crate	103	7	0	0	GPL-2.0	BLOCK LAYER DEVICE DRIVER API [RUST]	
+rust/kernel/block/mq/gen_disk.rs	rust/kernel/block	kernel-crate	241	137	13	14	GPL-2.0	BLOCK LAYER DEVICE DRIVER API [RUST]	bindings,error,fmt,prelude,static_lock_class,str,sync,types
+rust/kernel/block/mq/operations.rs	rust/kernel/block	kernel-crate	286	123	21	19	GPL-2.0	BLOCK LAYER DEVICE DRIVER API [RUST]	bindings,error,ffi,prelude,sync,types
+rust/kernel/block/mq/request.rs	rust/kernel/block	kernel-crate	257	89	19	11	GPL-2.0	BLOCK LAYER DEVICE DRIVER API [RUST]	bindings,error,sync,types
+rust/kernel/block/mq/tag_set.rs	rust/kernel/block	kernel-crate	85	60	3	7	GPL-2.0	BLOCK LAYER DEVICE DRIVER API [RUST]	bindings,error,ffi,prelude,types
+rust/kernel/bug.rs	rust/kernel/bug	kernel-crate	154	117	4	7	GPL-2.0	RUST	asm,bindings,c_str,ffi,str,warn_flags
+rust/kernel/build_assert.rs	rust/kernel/build_assert	kernel-crate	219	47	0	0	GPL-2.0	RUST	build_assert_macro,build_error,const_assert,static_assert
+rust/kernel/clk.rs	rust/kernel/clk	kernel-crate	335	114	13	13	GPL-2.0	COMMON CLK FRAMEWORK	device,error,ffi,prelude
+rust/kernel/configfs.rs	rust/kernel/configfs	kernel-crate	1047	503	60	49	GPL-2.0	CONFIGFS [RUST]	LocalModule,alloc,build_error,c_str,configfs_attrs,container_of,error,ffi,macros,module,optional_name,page,prelude,static_lock_class,str,sync,types
+rust/kernel/cpu.rs	rust/kernel/cpu	kernel-crate	152	67	7	4	GPL-2.0	CPU HOTPLUG	bindings,device,error,prelude
+rust/kernel/cpufreq.rs	rust/kernel/cpufreq	kernel-crate	1416	701	77	49	GPL-2.0	CPU FREQUENCY SCALING FRAMEWORK	clk,cpu,cpumask,device,devres,error,ffi,prelude,types
+rust/kernel/cpumask.rs	rust/kernel/cpumask	kernel-crate	343	128	23	19	GPL-2.0	CPUMASK API [RUST]	alloc,cpu,prelude,types
+rust/kernel/cred.rs	rust/kernel/cred	kernel-crate	92	35	10	6	GPL-2.0	CREDENTIALS	bindings,sync,task,types
+rust/kernel/debugfs.rs	rust/kernel/debugfs	kernel-crate	724	428	2	0	GPL-2.0	DRIVER CORE, KOBJECTS, DEBUGFS AND SYSFS	fmt,prelude,str,sync,uaccess
+rust/kernel/debugfs/callback_adapters.rs	rust/kernel/debugfs	kernel-crate	130	79	8	0	GPL-2.0	DRIVER CORE, KOBJECTS, DEBUGFS AND SYSFS	fmt,prelude,uaccess
+rust/kernel/debugfs/entry.rs	rust/kernel/debugfs	kernel-crate	170	106	8	7	GPL-2.0	DRIVER CORE, KOBJECTS, DEBUGFS AND SYSFS	prelude,str,sync
+rust/kernel/debugfs/file_ops.rs	rust/kernel/debugfs	kernel-crate	388	231	25	37	GPL-2.0	DRIVER CORE, KOBJECTS, DEBUGFS AND SYSFS	fmt,fs,prelude,seq_file,seq_print,uaccess
+rust/kernel/debugfs/traits.rs	rust/kernel/debugfs	kernel-crate	321	234	0	0	GPL-2.0	DRIVER CORE, KOBJECTS, DEBUGFS AND SYSFS	alloc,fmt,fs,prelude,sync,uaccess
+rust/kernel/device.rs	rust/kernel/device	kernel-crate	952	283	49	21	GPL-2.0	DRIVER CORE, KOBJECTS, DEBUGFS AND SYSFS	__impl_device_context_deref,__impl_device_context_into_aref,bindings,dev_printk,ffi,fmt,impl_device_context_deref,impl_device_context_into_aref,prelude,sync,types
+rust/kernel/device/property.rs	rust/kernel/device	kernel-crate	633	318	31	20	GPL-2.0	DRIVER CORE, KOBJECTS, DEBUGFS AND SYSFS	alloc,bindings,error,fmt,prelude,str,sync,types
+rust/kernel/device_id.rs	rust/kernel/device_id	kernel-crate	218	113	11	0	GPL-2.0	DRIVER CORE, KOBJECTS, DEBUGFS AND SYSFS	
+rust/kernel/devres.rs	rust/kernel/devres	kernel-crate	557	253	28	18	GPL-2.0	DRIVER CORE, KOBJECTS, DEBUGFS AND SYSFS	alloc,bindings,container_of,device,error,ffi,prelude,revocable,sync,types
+rust/kernel/dma.rs	rust/kernel/dma	kernel-crate	1251	617	36	25	GPL-2.0	DMA MAPPING & SCATTERLIST API [RUST]	alloc,bindings,debugfs,device,error,ffi,fs,io,prelude,ptr,sync,transmute,uaccess
+rust/kernel/driver.rs	rust/kernel/driver	kernel-crate	326	101	17	3	GPL-2.0	DRIVER CORE, KOBJECTS, DEBUGFS AND SYSFS	InPlaceModule,ModuleMetadata,ThisModule,acpi,device,error,of,prelude,try_pin_init,types
+rust/kernel/drm/device.rs	rust/kernel/drm	kernel-crate	588	304	46	17	GPL-2.0 OR MIT	DRM DRIVERS	alloc,bindings,container_of,device,error,module,prelude,str,sync,types,workqueue
+rust/kernel/drm/driver.rs	rust/kernel/drm	kernel-crate	226	129	14	22	GPL-2.0 OR MIT	DRM DRIVERS	bindings,device,error,prelude,sync
+rust/kernel/drm/file.rs	rust/kernel/drm	kernel-crate	103	52	10	7	GPL-2.0 OR MIT	DRM DRIVERS	bindings,prelude,types
+rust/kernel/drm/gem/mod.rs	rust/kernel/drm	kernel-crate	405	246	30	37	GPL-2.0 OR MIT	DRM DRIVERS	bindings,container_of,error,prelude,sync,types
+rust/kernel/drm/gem/shmem.rs	rust/kernel/drm	kernel-crate	721	436	37	31	GPL-2.0	DRM DRIVERS	container_of,device,devres,error,faux,io,page,prelude,scatterlist,sync,types
+rust/kernel/drm/gpuvm/mod.rs	rust/kernel/drm	kernel-crate	334	209	20	14	GPL-2.0 OR MIT	DRM GPUVM	alloc,bindings,container_of,error,prelude,sync,types
+rust/kernel/drm/gpuvm/sm_ops.rs	rust/kernel/drm	kernel-crate	429	265	29	23	GPL-2.0 OR MIT	DRM GPUVM	
+rust/kernel/drm/gpuvm/va.rs	rust/kernel/drm	kernel-crate	176	91	12	5	GPL-2.0 OR MIT	DRM GPUVM	
+rust/kernel/drm/gpuvm/vm_bo.rs	rust/kernel/drm	kernel-crate	258	127	28	17	GPL-2.0 OR MIT	DRM GPUVM	sync
+rust/kernel/drm/ioctl.rs	rust/kernel/drm	kernel-crate	217	105	4	8	GPL-2.0 OR MIT	DRM DRIVERS	c_str,error,ioctl,macros,str,uapi
+rust/kernel/drm/mod.rs	rust/kernel/drm	kernel-crate	26	20	0	0	GPL-2.0 OR MIT	DRM DRIVERS	
+rust/kernel/error.rs	rust/kernel/error	kernel-crate	663	299	11	8	GPL-2.0	RUST	alloc,bindings,ffi,fmt,pr_warn,str
+rust/kernel/faux.rs	rust/kernel/faux	kernel-crate	143	69	9	8	GPL-2.0-only	DRIVER CORE, KOBJECTS, DEBUGFS AND SYSFS	bindings,device,prelude,types
+rust/kernel/firmware.rs	rust/kernel/firmware	kernel-crate	383	156	10	13	GPL-2.0	FIRMWARE LOADER (request_firmware)	ModuleMetadata,bindings,build_error,device,error,ffi,prelude,str
+rust/kernel/fmt.rs	rust/kernel/fmt	kernel-crate	298	215	3	2	GPL-2.0	RUST	bindings,error,prelude,str,sync
+rust/kernel/fs.rs	rust/kernel/fs	kernel-crate	11	4	0	0	GPL-2.0	FILESYSTEMS (VFS and infrastructure)	
+rust/kernel/fs/file.rs	rust/kernel/fs	kernel-crate	473	148	25	36	GPL-2.0	FILESYSTEMS (VFS and infrastructure)	bindings,cred,error,fmt,sync,types
+rust/kernel/fs/kiocb.rs	rust/kernel/fs	kernel-crate	68	28	6	3	GPL-2.0	FILESYSTEMS (VFS and infrastructure)	types
+rust/kernel/fwctl.rs	rust/kernel/fwctl	kernel-crate	593	314	49	26	GPL-2.0-only	FWCTL SUBSYSTEM	bindings,container_of,device,prelude,sync,types
+rust/kernel/gpu.rs	rust/kernel/gpu	kernel-crate	6	2	0	0	GPL-2.0	DRM DRIVERS AND COMMON INFRASTRUCTURE [RUST]	
+rust/kernel/gpu/buddy.rs	rust/kernel/gpu	kernel-crate	614	217	12	16	GPL-2.0	DRM DRIVERS AND COMMON INFRASTRUCTURE [RUST]	bindings,clist_create,error,impl_flags,interop,new_mutex,prelude,ptr,sync,types
+rust/kernel/i2c.rs	rust/kernel/i2c	kernel-crate	596	289	43	29	GPL-2.0	I2C SUBSYSTEM [RUST]	acpi,container_of,device,device_id,devres,driver,error,ffi,impl_device_context_deref,impl_device_context_into_aref,module_device_table,module_driver,of,prelude,sync,types
+rust/kernel/id_pool.rs	rust/kernel/id_pool	kernel-crate	295	118	0	0	GPL-2.0	BITMAP API [RUST]	alloc,bitmap
+rust/kernel/impl_flags.rs	rust/kernel/impl_flags	kernel-crate	275	173	0	0	GPL-2.0	RUST	
+rust/kernel/init.rs	rust/kernel/init	kernel-crate	284	54	2	0	GPL-2.0	RUST [PIN-INIT]	alloc,error
+rust/kernel/interop.rs	rust/kernel/interop	kernel-crate	9	1	0	0	GPL-2.0	RUST [INTEROP]	
+rust/kernel/interop/list.rs	rust/kernel/interop	kernel-crate	339	116	10	6	GPL-2.0	RUST [INTEROP]	bindings,types
+rust/kernel/interrupt.rs	rust/kernel/interrupt	kernel-crate	89	21	4	3	GPL-2.0	RUST	types
+rust/kernel/io.rs	rust/kernel/io	kernel-crate	1754	867	52	8	GPL-2.0	DEVICE I/O & IRQ [RUST]	bindings,io_project,io_read,io_write,prelude,ptr,register
+rust/kernel/io/mem.rs	rust/kernel/io	kernel-crate	329	133	9	3	GPL-2.0	DEVICE I/O & IRQ [RUST]	device,devres,prelude,types
+rust/kernel/io/poll.rs	rust/kernel/io	kernel-crate	183	63	0	0	GPL-2.0	DEVICE I/O & IRQ [RUST]	prelude,processor,task,time
+rust/kernel/io/register.rs	rust/kernel/io	kernel-crate	1027	373	0	0	GPL-2.0	DEVICE I/O & IRQ [RUST]	bitfield,build_assert,register
+rust/kernel/io/resource.rs	rust/kernel/io	kernel-crate	235	126	14	11	GPL-2.0	DEVICE I/O & IRQ [RUST]	prelude,str,types
+rust/kernel/ioctl.rs	rust/kernel/ioctl	kernel-crate	72	46	0	0	GPL-2.0	RUST	build_assert
+rust/kernel/iommu/mod.rs	rust/kernel/iommu	kernel-crate	5	1	0	0	GPL-2.0	IOMMU SUBSYSTEM	
+rust/kernel/iommu/pgtable.rs	rust/kernel/iommu	kernel-crate	264	142	15	18	GPL-2.0	IOMMU SUBSYSTEM	alloc,bindings,container_of,device,error,io,prelude
+rust/kernel/iov.rs	rust/kernel/iov	kernel-crate	314	137	19	14	GPL-2.0	RUST	alloc,bindings,prelude,types
+rust/kernel/irq.rs	rust/kernel/irq	kernel-crate	24	7	0	0	GPL-2.0	DEVICE I/O & IRQ [RUST]	
+rust/kernel/irq/flags.rs	rust/kernel/irq	kernel-crate	126	51	0	19	GPL-2.0	DEVICE I/O & IRQ [RUST]	bindings,prelude
+rust/kernel/irq/request.rs	rust/kernel/irq	kernel-crate	483	177	15	11	GPL-2.0	DEVICE I/O & IRQ [RUST]	device,error,prelude,str
+rust/kernel/jump_label.rs	rust/kernel/jump_label	kernel-crate	86	53	0	3	GPL-2.0	STATIC BRANCH/CALL	asm,bindings
+rust/kernel/kunit.rs	rust/kernel/kunit	kernel-crate	354	199	11	26	GPL-2.0	KERNEL UNIT TESTING FRAMEWORK (KUnit)	bindings,c_str,ffi,fmt,kunit_assert,prelude,str
+rust/kernel/lib.rs	rust/kernel/lib	kernel-crate	312	187	2	1	GPL-2.0	RUST	assert_same_type
+rust/kernel/list.rs	rust/kernel/list	kernel-crate	1222	409	56	0	GPL-2.0	RUST	sync,types
+rust/kernel/list/arc.rs	rust/kernel/list	kernel-crate	500	258	29	0	GPL-2.0	RUST	alloc,prelude,sync
+rust/kernel/list/arc_field.rs	rust/kernel/list	kernel-crate	97	47	8	0	GPL-2.0	RUST	
+rust/kernel/list/impl_list_item_mod.rs	rust/kernel/list	kernel-crate	361	121	33	0	GPL-2.0	RUST	container_of,types
+rust/kernel/maple_tree.rs	rust/kernel/maple_tree	kernel-crate	656	295	22	18	GPL-2.0	MAPLE TREE	alloc,error,prelude,sync,types
+rust/kernel/miscdevice.rs	rust/kernel/miscdevice	kernel-crate	441	242	40	27	GPL-2.0	CHAR and MISC DRIVERS	bindings,device,error,fs,iov,mm,module,prelude,seq_file,str,types
+rust/kernel/mm.rs	rust/kernel/mm	kernel-crate	297	149	26	15	GPL-2.0	MEMORY MANAGEMENT - RUST	bindings,sync,types
+rust/kernel/mm/mmput_async.rs	rust/kernel/mm	kernel-crate	68	36	7	2	GPL-2.0	MEMORY MANAGEMENT - RUST	bindings,sync
+rust/kernel/mm/virt.rs	rust/kernel/mm	kernel-crate	470	188	24	34	GPL-2.0	MEMORY MANAGEMENT - RUST	bindings,error,page,types
+rust/kernel/module.rs	rust/kernel/module	kernel-crate	80	34	4	3	GPL-2.0	MODULE SUPPORT	bindings,error,str
+rust/kernel/module_param.rs	rust/kernel/module_param	kernel-crate	204	111	5	5	GPL-2.0	MODULE SUPPORT	bindings,error,pr_warn_once,prelude,str,sync
+rust/kernel/net/mod.rs	rust/kernel/net	kernel-crate	8	3	0	0	GPL-2.0	NETWORKING [GENERAL]	
+rust/kernel/net/netlink.rs	rust/kernel/net	kernel-crate	346	226	15	23	GPL-2.0	NETWORKING [GENERAL]	ThisModule,alloc,bindings,error,num,prelude,transmute,types
+rust/kernel/net/phy.rs	rust/kernel/net	kernel-crate	851	462	49	55	GPL-2.0	ETHERNET PHY LIBRARY [RUST]	Module,ThisModule,device,device_id,error,module_device_table,module_phy_driver,prelude,str,types
+rust/kernel/net/phy/reg.rs	rust/kernel/net	kernel-crate	226	115	6	6	GPL-2.0	ETHERNET PHY LIBRARY [RUST]	build_assert,error,uapi
+rust/kernel/num.rs	rust/kernel/num	kernel-crate	88	68	0	0	GPL-2.0	RUST [NUM]	
+rust/kernel/num/bounded.rs	rust/kernel/num	kernel-crate	1165	545	13	0	GPL-2.0	RUST [NUM]	build_assert,prelude
+rust/kernel/num/casts.rs	rust/kernel/num	kernel-crate	298	137	0	0	GPL-2.0	RUST [NUM]	const_assert,macros,prelude,static_assert
+rust/kernel/of.rs	rust/kernel/of	kernel-crate	55	33	3	4	GPL-2.0	OPEN FIRMWARE AND FLATTENED DEVICE TREE	bindings,device_id,module_device_table,prelude
+rust/kernel/opp.rs	rust/kernel/opp	kernel-crate	1148	572	66	64	GPL-2.0	OPERATING PERFORMANCE POINTS (OPP)	clk,cpufreq,cpumask,device,error,ffi,prelude,str,sync,types
+rust/kernel/page.rs	rust/kernel/page	kernel-crate	382	125	17	10	GPL-2.0	MEMORY MANAGEMENT - RUST	alloc,bindings,error,uaccess
+rust/kernel/pci.rs	rust/kernel/pci	kernel-crate	545	278	40	27	GPL-2.0	PCI SUBSYSTEM [RUST]	ThisModule,bindings,container_of,device,device_id,dma,driver,error,impl_device_context_deref,impl_device_context_into_aref,module_device_table,module_driver,prelude,str,sync,types
+rust/kernel/pci/id.rs	rust/kernel/pci	kernel-crate	580	499	0	380	GPL-2.0	PCI SUBSYSTEM [RUST]	bindings,fmt,prelude
+rust/kernel/pci/io.rs	rust/kernel/pci	kernel-crate	348	202	16	8	GPL-2.0	PCI SUBSYSTEM [RUST]	bindings,device,devres,io,prelude,ptr,types
+rust/kernel/pci/irq.rs	rust/kernel/pci	kernel-crate	236	115	6	10	GPL-2.0	PCI SUBSYSTEM [RUST]	bindings,device,error,irq,prelude
+rust/kernel/pid_namespace.rs	rust/kernel/pid_namespace	kernel-crate	65	27	8	5	GPL-2.0	NAMESPACES:	bindings,sync,types
+rust/kernel/platform.rs	rust/kernel/platform	kernel-crate	589	326	43	20	GPL-2.0	DRIVER CORE, KOBJECTS, DEBUGFS AND SYSFS	ThisModule,acpi,bindings,container_of,device,dma,driver,error,ffi,impl_device_context_deref,impl_device_context_into_aref,io,irq,module_driver,of,prelude,sync,types
+rust/kernel/prelude.rs	rust/kernel/prelude	kernel-crate	126	105	0	0	GPL-2.0	RUST	
+rust/kernel/print.rs	rust/kernel/print	kernel-crate	578	251	8	11	GPL-2.0	RUST	__LOG_PREFIX,do_once_lite,ffi,fmt,pr_alert,pr_crit,pr_emerg,pr_err,pr_info,pr_notice,pr_warn,prelude,print_macro,str,sync
+rust/kernel/processor.rs	rust/kernel/processor	kernel-crate	14	4	1	1	GPL-2.0	RUST	
+rust/kernel/ptr.rs	rust/kernel/ptr	kernel-crate	295	110	3	0	GPL-2.0	RUST	const_assert,project_pointer
+rust/kernel/ptr/projection.rs	rust/kernel/ptr	kernel-crate	366	174	18	0	GPL-2.0	RUST	prelude
+rust/kernel/pwm.rs	rust/kernel/pwm	kernel-crate	739	396	65	51	GPL-2.0	PWM SUBSYSTEM BINDINGS [RUST]	bindings,container_of,device,devres,error,module_platform_driver,prelude,sync,types
+rust/kernel/rbtree.rs	rust/kernel/rbtree	kernel-crate	1433	559	82	38	GPL-2.0	RUST	alloc,bindings,container_of,error,prelude
+rust/kernel/regulator.rs	rust/kernel/regulator	kernel-crate	398	140	12	11	GPL-2.0	VOLTAGE AND CURRENT REGULATOR FRAMEWORK	bindings,device,error,prelude
+rust/kernel/revocable.rs	rust/kernel/revocable	kernel-crate	271	99	13	0	GPL-2.0	RUST	prelude,sync,types
+rust/kernel/safety.rs	rust/kernel/safety	kernel-crate	53	12	0	0	GPL-2.0	RUST	prelude,unsafe_precondition_assert
+rust/kernel/scatterlist.rs	rust/kernel/scatterlist	kernel-crate	492	221	33	20	GPL-2.0	DMA MAPPING & SCATTERLIST API [RUST]	alloc,bindings,device,devres,dma,error,io,page,prelude,sync,types
+rust/kernel/security.rs	rust/kernel/security	kernel-crate	111	58	8	8	GPL-2.0	SECURITY SUBSYSTEM	bindings,cred,error,fs
+rust/kernel/seq_file.rs	rust/kernel/seq_file	kernel-crate	53	28	3	3	GPL-2.0	FILESYSTEMS (VFS and infrastructure)	bindings,ffi,fmt,prelude,str,types
+rust/kernel/serdev.rs	rust/kernel/serdev	kernel-crate	604	279	45	26	GPL-2.0	SERIAL DEVICE BUS	acpi,device,driver,error,ffi,impl_device_context_deref,impl_device_context_into_aref,module_driver,new_mutex,of,prelude,sync,time,types
+rust/kernel/sizes.rs	rust/kernel/sizes	kernel-crate	134	57	0	1	GPL-2.0	RUST	
+rust/kernel/soc.rs	rust/kernel/soc	kernel-crate	135	72	4	6	GPL-2.0	DRIVER CORE, KOBJECTS, DEBUGFS AND SYSFS	bindings,error,ffi,prelude,str,types
+rust/kernel/std_vendor.rs	rust/kernel/std_vendor	kernel-crate	164	19	0	0	Apache-2.0 OR MIT	RUST	dbg,pr_info
+rust/kernel/str.rs	rust/kernel/str	kernel-crate	918	451	26	2	GPL-2.0	RUST	alloc,error,fmt,prelude
+rust/kernel/str/parse_int.rs	rust/kernel/str	kernel-crate	148	69	1	0	GPL-2.0	RUST	prelude
+rust/kernel/sync.rs	rust/kernel/sync	kernel-crate	171	81	6	4	GPL-2.0	RUST [SYNC]	c_str,prelude,types
+rust/kernel/sync/arc.rs	rust/kernel/sync	kernel-crate	918	344	51	0	GPL-2.0	RUST [SYNC]	alloc,ffi,fmt,init,try_init,types
+rust/kernel/sync/arc/std_vendor.rs	rust/kernel/sync	kernel-crate	30	18	1	0	Apache-2.0 OR MIT	RUST [SYNC]	
+rust/kernel/sync/aref.rs	rust/kernel/sync	kernel-crate	249	103	17	0	GPL-2.0	RUST [SYNC]	prelude,types
+rust/kernel/sync/atomic.rs	rust/kernel/sync	kernel-crate	850	294	24	0	GPL-2.0	ATOMIC INFRASTRUCTURE	build_error
+rust/kernel/sync/atomic/internal.rs	rust/kernel/sync	kernel-crate	352	241	17	10	GPL-2.0	ATOMIC INFRASTRUCTURE	bindings,build_assert,macros
+rust/kernel/sync/atomic/ordering.rs	rust/kernel/sync	kernel-crate	104	39	0	0	GPL-2.0	ATOMIC INFRASTRUCTURE	
+rust/kernel/sync/atomic/predefine.rs	rust/kernel/sync	kernel-crate	335	220	23	0	GPL-2.0	ATOMIC INFRASTRUCTURE	prelude
+rust/kernel/sync/barrier.rs	rust/kernel/sync	kernel-crate	132	61	2	1	GPL-2.0	RUST [SYNC]	
+rust/kernel/sync/completion.rs	rust/kernel/sync	kernel-crate	114	28	5	6	GPL-2.0	RUST [SYNC]	bindings,prelude,types
+rust/kernel/sync/condvar.rs	rust/kernel/sync	kernel-crate	258	118	9	9	GPL-2.0	RUST [SYNC]	current,ffi,optional_name,static_lock_class,str,task,time,types
+rust/kernel/sync/lock.rs	rust/kernel/sync	kernel-crate	324	127	25	1	GPL-2.0	LOCKING PRIMITIVES	ffi,str,types
+rust/kernel/sync/lock/global.rs	rust/kernel/sync	kernel-crate	312	152	9	0	GPL-2.0	LOCKING PRIMITIVES	c_str,global_lock_inner,static_lock_class,str,types
+rust/kernel/sync/lock/mutex.rs	rust/kernel/sync	kernel-crate	147	44	11	7	GPL-2.0	LOCKING PRIMITIVES	ffi,optional_name,static_lock_class
+rust/kernel/sync/lock/spinlock.rs	rust/kernel/sync	kernel-crate	465	184	24	15	GPL-2.0	LOCKING PRIMITIVES	ffi,interrupt,optional_name,prelude,static_lock_class,workqueue
+rust/kernel/sync/locked_by.rs	rust/kernel/sync	kernel-crate	169	46	4	0	GPL-2.0	LOCKING PRIMITIVES	build_assert
+rust/kernel/sync/poll.rs	rust/kernel/sync	kernel-crate	179	110	9	8	GPL-2.0	FILESYSTEMS (VFS and infrastructure)	alloc,bindings,fs,optional_name,prelude,static_lock_class,types
+rust/kernel/sync/rcu.rs	rust/kernel/sync	kernel-crate	88	35	4	4	GPL-2.0	READ-COPY UPDATE (RCU)	bindings,types
+rust/kernel/sync/refcount.rs	rust/kernel/sync	kernel-crate	116	42	8	7	GPL-2.0	ATOMIC INFRASTRUCTURE	build_assert,types
+rust/kernel/sync/set_once.rs	rust/kernel/sync	kernel-crate	133	54	5	0	GPL-2.0	RUST [SYNC]	
+rust/kernel/sync/srcu.rs	rust/kernel/sync	kernel-crate	171	85	11	11	GPL-2.0	SLEEPABLE READ-COPY UPDATE (SRCU)	bindings,error,optional_name,prelude,static_lock_class,types,warn_on
+rust/kernel/task.rs	rust/kernel/task	kernel-crate	435	178	29	27	GPL-2.0	RUST	bindings,file_from_location,mm,pid_namespace,prelude,sync,types
+rust/kernel/time.rs	rust/kernel/time	kernel-crate	582	299	16	33	GPL-2.0	DELAY, SLEEP, TIMEKEEPING, TIMERS [RUST]	ffi
+rust/kernel/time/delay.rs	rust/kernel/time	kernel-crate	86	26	2	3	GPL-2.0	DELAY, SLEEP, TIMEKEEPING, TIMERS [RUST]	prelude
+rust/kernel/time/hrtimer.rs	rust/kernel/time	kernel-crate	1120	316	37	39	GPL-2.0	DELAY, SLEEP, TIMEKEEPING, TIMERS [RUST]	container_of,prelude,types
+rust/kernel/time/hrtimer/arc.rs	rust/kernel/time	kernel-crate	111	66	8	2	GPL-2.0	DELAY, SLEEP, TIMEKEEPING, TIMERS [RUST]	sync
+rust/kernel/time/hrtimer/pin.rs	rust/kernel/time	kernel-crate	115	65	11	2	GPL-2.0	DELAY, SLEEP, TIMEKEEPING, TIMERS [RUST]	
+rust/kernel/time/hrtimer/pin_mut.rs	rust/kernel/time	kernel-crate	118	65	12	2	GPL-2.0	DELAY, SLEEP, TIMEKEEPING, TIMERS [RUST]	
+rust/kernel/time/hrtimer/tbox.rs	rust/kernel/time	kernel-crate	131	77	10	2	GPL-2.0	DELAY, SLEEP, TIMEKEEPING, TIMERS [RUST]	alloc,prelude
+rust/kernel/tracepoint.rs	rust/kernel/tracepoint	kernel-crate	49	31	4	3	GPL-2.0	TRACING [RUST]	bindings,jump_label,macros
+rust/kernel/transmute.rs	rust/kernel/transmute	kernel-crate	229	102	9	0	GPL-2.0	RUST	
+rust/kernel/types.rs	rust/kernel/types	kernel-crate	453	137	14	0	GPL-2.0	RUST	ffi
+rust/kernel/types/for_lt.rs	rust/kernel/types	kernel-crate	169	22	3	0	Apache-2.0 OR MIT	RUST	
+rust/kernel/uaccess.rs	rust/kernel/uaccess	kernel-crate	664	277	15	5	GPL-2.0	RUST	alloc,bindings,dma,error,ffi,fs,prelude,ptr,transmute
+rust/kernel/usb.rs	rust/kernel/usb	kernel-crate	485	262	36	39	GPL-2.0	USB SUBSYSTEM	ThisModule,bindings,device,device_id,driver,error,ffi,impl_device_context_deref,impl_device_context_into_aref,module_device_table,module_driver,prelude,sync,types
+rust/kernel/workqueue.rs	rust/kernel/workqueue	kernel-crate	1114	427	83	36	GPL-2.0	RUST	alloc,bindings,c_str,container_of,optional_name,prelude,static_lock_class,sync,time,types
+rust/kernel/xarray.rs	rust/kernel/xarray	kernel-crate	283	150	19	16	GPL-2.0	XARRAY API [RUST]	alloc,bindings,build_assert,error,ffi,types
+rust/macros/concat_idents.rs	rust/macros	proc-macro	36	31	0	0	GPL-2.0	RUST	
+rust/macros/export.rs	rust/macros	proc-macro	25	16	0	1	GPL-2.0	RUST	bindings
+rust/macros/fmt.rs	rust/macros	proc-macro	96	79	0	0	GPL-2.0	RUST	fmt
+rust/macros/for_lt.rs	rust/macros	proc-macro	265	185	0	0	Apache-2.0 OR MIT	RUST	types
+rust/macros/helpers.rs	rust/macros	proc-macro	60	49	0	0	GPL-2.0	RUST	
+rust/macros/kunit.rs	rust/macros	proc-macro	172	106	1	4	GPL-2.0	KERNEL UNIT TESTING FRAMEWORK (KUnit)	bindings,kunit,kunit_assert,kunit_assert_eq,kunit_unsafe_test_suite
+rust/macros/lib.rs	rust/macros	proc-macro	539	64	0	0	GPL-2.0	RUST	
+rust/macros/module.rs	rust/macros	proc-macro	654	486	13	4	GPL-2.0	MODULE SUPPORT	InPlaceModule,ModuleMetadata,ThisModule,bindings,ffi,module,module_param,str,types
+rust/macros/paste.rs	rust/macros	proc-macro	113	97	0	0	GPL-2.0	RUST	
+rust/macros/vtable.rs	rust/macros	proc-macro	136	105	0	0	GPL-2.0	RUST	ModuleMetadata
+rust/pin-init/examples/big_struct_in_place.rs	rust/pin-init	vendored	43	35	0	0	Apache-2.0 OR MIT	RUST [PIN-INIT]	
+rust/pin-init/examples/error.rs	rust/pin-init	vendored	31	23	0	0	Apache-2.0 OR MIT	RUST [PIN-INIT]	
+rust/pin-init/examples/linked_list.rs	rust/pin-init	vendored	168	139	15	0	Apache-2.0 OR MIT	RUST [PIN-INIT]	
+rust/pin-init/examples/mutex.rs	rust/pin-init	vendored	217	193	7	0	Apache-2.0 OR MIT	RUST [PIN-INIT]	
+rust/pin-init/examples/pthread_mutex.rs	rust/pin-init	vendored	183	155	14	0	Apache-2.0 OR MIT	RUST [PIN-INIT]	
+rust/pin-init/examples/static_init.rs	rust/pin-init	vendored	121	109	10	0	Apache-2.0 OR MIT	RUST [PIN-INIT]	
+rust/pin-init/internal/src/diagnostics.rs	rust/pin-init	vendored	44	35	0	0	Apache-2.0 OR MIT	RUST [PIN-INIT]	
+rust/pin-init/internal/src/init.rs	rust/pin-init	vendored	482	408	8	0	Apache-2.0 OR MIT	RUST [PIN-INIT]	
+rust/pin-init/internal/src/lib.rs	rust/pin-init	vendored	59	42	0	0	Apache-2.0 OR MIT	RUST [PIN-INIT]	
+rust/pin-init/internal/src/pin_data.rs	rust/pin-init	vendored	537	431	8	0	Apache-2.0 OR MIT	RUST [PIN-INIT]	
+rust/pin-init/internal/src/pinned_drop.rs	rust/pin-init	vendored	61	57	1	0	Apache-2.0 OR MIT	RUST [PIN-INIT]	
+rust/pin-init/internal/src/zeroable.rs	rust/pin-init	vendored	78	69	2	0	Apache-2.0 OR MIT	RUST [PIN-INIT]	
+rust/pin-init/src/__internal.rs	rust/pin-init	vendored	409	225	26	0	Apache-2.0 OR MIT	RUST [PIN-INIT]	
+rust/pin-init/src/alloc.rs	rust/pin-init	vendored	160	113	13	0	Apache-2.0 OR MIT	RUST [PIN-INIT]	
+rust/pin-init/src/lib.rs	rust/pin-init	vendored	1797	445	62	0	Apache-2.0 OR MIT	RUST [PIN-INIT]	
+rust/proc-macro2/detection.rs	rust/proc-macro2	vendored	77	40	0	0	Apache-2.0 OR MIT	RUST	
+rust/proc-macro2/extra.rs	rust/proc-macro2	vendored	153	70	0	0	Apache-2.0 OR MIT	RUST	
+rust/proc-macro2/fallback.rs	rust/proc-macro2	vendored	1258	1054	2	0	Apache-2.0 OR MIT	RUST	
+rust/proc-macro2/lib.rs	rust/proc-macro2	vendored	1355	689	2	0	Apache-2.0 OR MIT	RUST	
+rust/proc-macro2/location.rs	rust/proc-macro2	vendored	31	19	0	0	Apache-2.0 OR MIT	RUST	
+rust/proc-macro2/marker.rs	rust/proc-macro2	vendored	19	12	0	0	Apache-2.0 OR MIT	RUST	
+rust/proc-macro2/parse.rs	rust/proc-macro2	vendored	997	904	0	0	Apache-2.0 OR MIT	RUST	
+rust/proc-macro2/probe.rs	rust/proc-macro2	vendored	12	7	0	0	Apache-2.0 OR MIT	RUST	
+rust/proc-macro2/probe/proc_macro_span.rs	rust/proc-macro2	vendored	53	34	0	0	Apache-2.0 OR MIT	RUST	
+rust/proc-macro2/probe/proc_macro_span_file.rs	rust/proc-macro2	vendored	16	9	0	0	Apache-2.0 OR MIT	RUST	
+rust/proc-macro2/probe/proc_macro_span_location.rs	rust/proc-macro2	vendored	23	14	0	0	Apache-2.0 OR MIT	RUST	
+rust/proc-macro2/rcvec.rs	rust/proc-macro2	vendored	148	119	0	0	Apache-2.0 OR MIT	RUST	
+rust/proc-macro2/wrapper.rs	rust/proc-macro2	vendored	986	869	2	0	Apache-2.0 OR MIT	RUST	
+rust/quote/ext.rs	rust/quote	vendored	112	68	0	0	Apache-2.0 OR MIT	RUST	
+rust/quote/format.rs	rust/quote	vendored	170	50	0	0	Apache-2.0 OR MIT	RUST	
+rust/quote/ident_fragment.rs	rust/quote	vendored	90	62	0	0	Apache-2.0 OR MIT	RUST	
+rust/quote/lib.rs	rust/quote	vendored	1456	660	0	0	Apache-2.0 OR MIT	RUST	
+rust/quote/runtime.rs	rust/quote	vendored	494	394	0	0	Apache-2.0 OR MIT	RUST	
+rust/quote/spanned.rs	rust/quote	vendored	52	40	0	0	Apache-2.0 OR MIT	RUST	
+rust/quote/to_tokens.rs	rust/quote	vendored	273	186	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/attr.rs	rust/syn	vendored	838	402	2	0	Apache-2.0 OR MIT	RUST	
+rust/syn/bigint.rs	rust/syn	vendored	68	52	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/buffer.rs	rust/syn	vendored	436	287	29	0	Apache-2.0 OR MIT	RUST	
+rust/syn/classify.rs	rust/syn	vendored	313	291	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/custom_keyword.rs	rust/syn	vendored	262	146	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/custom_punctuation.rs	rust/syn	vendored	306	195	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/data.rs	rust/syn	vendored	426	315	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/derive.rs	rust/syn	vendored	261	230	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/discouraged.rs	rust/syn	vendored	227	53	1	0	Apache-2.0 OR MIT	RUST	
+rust/syn/drops.rs	rust/syn	vendored	60	46	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/error.rs	rust/syn	vendored	469	246	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/export.rs	rust/syn	vendored	75	60	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/expr.rs	rust/syn	vendored	4175	3377	4	0	Apache-2.0 OR MIT	RUST	
+rust/syn/ext.rs	rust/syn	vendored	138	54	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/file.rs	rust/syn	vendored	127	47	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/fixup.rs	rust/syn	vendored	775	585	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/gen/clone.rs	rust/syn	vendored	2269	2264	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/gen/debug.rs	rust/syn	vendored	3240	3235	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/gen/eq.rs	rust/syn	vendored	2308	2303	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/gen/fold.rs	rust/syn	vendored	3904	3894	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/gen/hash.rs	rust/syn	vendored	2878	2873	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/gen/visit.rs	rust/syn	vendored	3943	3933	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/gen/visit_mut.rs	rust/syn	vendored	3761	3750	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/generics.rs	rust/syn	vendored	1479	1224	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/group.rs	rust/syn	vendored	293	129	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/ident.rs	rust/syn	vendored	110	96	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/item.rs	rust/syn	vendored	3492	3001	17	0	Apache-2.0 OR MIT	RUST	
+rust/syn/lib.rs	rust/syn	vendored	1013	331	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/lifetime.rs	rust/syn	vendored	158	113	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/lit.rs	rust/syn	vendored	1862	1523	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/lookahead.rs	rust/syn	vendored	334	105	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/mac.rs	rust/syn	vendored	227	127	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/macros.rs	rust/syn	vendored	184	156	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/meta.rs	rust/syn	vendored	429	82	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/op.rs	rust/syn	vendored	221	179	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/parse.rs	rust/syn	vendored	1421	411	2	0	Apache-2.0 OR MIT	RUST	
+rust/syn/parse_macro_input.rs	rust/syn	vendored	130	23	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/parse_quote.rs	rust/syn	vendored	242	115	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/pat.rs	rust/syn	vendored	957	730	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/path.rs	rust/syn	vendored	968	767	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/precedence.rs	rust/syn	vendored	212	176	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/print.rs	rust/syn	vendored	18	14	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/punctuated.rs	rust/syn	vendored	1157	838	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/restriction.rs	rust/syn	vendored	180	126	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/scan_expr.rs	rust/syn	vendored	267	241	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/sealed.rs	rust/syn	vendored	6	4	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/span.rs	rust/syn	vendored	65	53	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/spanned.rs	rust/syn	vendored	120	17	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/stmt.rs	rust/syn	vendored	486	376	4	0	Apache-2.0 OR MIT	RUST	
+rust/syn/thread.rs	rust/syn	vendored	62	37	2	0	Apache-2.0 OR MIT	RUST	
+rust/syn/token.rs	rust/syn	vendored	1098	814	3	0	Apache-2.0 OR MIT	RUST	
+rust/syn/tt.rs	rust/syn	vendored	109	96	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/ty.rs	rust/syn	vendored	1273	1086	3	0	Apache-2.0 OR MIT	RUST	
+rust/syn/verbatim.rs	rust/syn	vendored	35	25	0	0	Apache-2.0 OR MIT	RUST	
+rust/syn/whitespace.rs	rust/syn	vendored	67	63	0	0	Apache-2.0 OR MIT	RUST	
+rust/uapi/lib.rs	rust (crate glue)	glue	42	29	0	0	GPL-2.0	RUST	
+rust/zerocopy-derive/derive/from_bytes.rs	rust/zerocopy-derive	vendored	192	145	0	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy-derive/derive/into_bytes.rs	rust/zerocopy-derive	vendored	164	98	0	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy-derive/derive/known_layout.rs	rust/zerocopy-derive	vendored	349	209	3	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy-derive/derive/mod.rs	rust/zerocopy-derive	vendored	136	107	0	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy-derive/derive/try_from_bytes.rs	rust/zerocopy-derive	vendored	765	533	6	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy-derive/derive/unaligned.rs	rust/zerocopy-derive	vendored	80	54	0	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy-derive/lib.rs	rust/zerocopy-derive	vendored	180	113	0	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy-derive/repr.rs	rust/zerocopy-derive	vendored	851	663	0	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy-derive/util.rs	rust/zerocopy-derive	vendored	863	637	2	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy/benches/as_bytes_dynamic_size.rs	rust/zerocopy	vendored	9	7	1	0	none	RUST	
+rust/zerocopy/benches/as_bytes_static_size.rs	rust/zerocopy	vendored	9	7	1	0	none	RUST	
+rust/zerocopy/benches/extend_vec_zeroed.rs	rust/zerocopy	vendored	9	7	1	0	none	RUST	
+rust/zerocopy/benches/formats/coco_dynamic_padding.rs	rust/zerocopy	vendored	24	17	0	0	none	RUST	
+rust/zerocopy/benches/formats/coco_dynamic_size.rs	rust/zerocopy	vendored	27	20	0	0	none	RUST	
+rust/zerocopy/benches/formats/coco_static_size.rs	rust/zerocopy	vendored	27	20	0	0	none	RUST	
+rust/zerocopy/benches/insert_vec_zeroed.rs	rust/zerocopy	vendored	13	11	1	0	none	RUST	
+rust/zerocopy/benches/new_box_zeroed.rs	rust/zerocopy	vendored	9	7	1	0	none	RUST	
+rust/zerocopy/benches/new_box_zeroed_with_elems_dynamic_padding.rs	rust/zerocopy	vendored	11	9	1	0	none	RUST	
+rust/zerocopy/benches/new_box_zeroed_with_elems_dynamic_size.rs	rust/zerocopy	vendored	9	7	1	0	none	RUST	
+rust/zerocopy/benches/new_vec_zeroed.rs	rust/zerocopy	vendored	9	7	1	0	none	RUST	
+rust/zerocopy/benches/new_zeroed.rs	rust/zerocopy	vendored	9	7	1	0	none	RUST	
+rust/zerocopy/benches/read_from_bytes.rs	rust/zerocopy	vendored	7	6	1	0	none	RUST	
+rust/zerocopy/benches/read_from_prefix.rs	rust/zerocopy	vendored	10	9	1	0	none	RUST	
+rust/zerocopy/benches/read_from_suffix.rs	rust/zerocopy	vendored	10	9	1	0	none	RUST	
+rust/zerocopy/benches/ref_from_bytes_dynamic_padding.rs	rust/zerocopy	vendored	7	6	1	0	none	RUST	
+rust/zerocopy/benches/ref_from_bytes_dynamic_size.rs	rust/zerocopy	vendored	7	6	1	0	none	RUST	
+rust/zerocopy/benches/ref_from_bytes_static_size.rs	rust/zerocopy	vendored	7	6	1	0	none	RUST	
+rust/zerocopy/benches/ref_from_bytes_with_elems_dynamic_padding.rs	rust/zerocopy	vendored	10	9	1	0	none	RUST	
+rust/zerocopy/benches/ref_from_bytes_with_elems_dynamic_size.rs	rust/zerocopy	vendored	10	9	1	0	none	RUST	
+rust/zerocopy/benches/ref_from_prefix_dynamic_padding.rs	rust/zerocopy	vendored	10	9	1	0	none	RUST	
+rust/zerocopy/benches/ref_from_prefix_dynamic_size.rs	rust/zerocopy	vendored	10	9	1	0	none	RUST	
+rust/zerocopy/benches/ref_from_prefix_static_size.rs	rust/zerocopy	vendored	10	9	1	0	none	RUST	
+rust/zerocopy/benches/ref_from_prefix_with_elems_dynamic_padding.rs	rust/zerocopy	vendored	13	12	1	0	none	RUST	
+rust/zerocopy/benches/ref_from_prefix_with_elems_dynamic_size.rs	rust/zerocopy	vendored	13	12	1	0	none	RUST	
+rust/zerocopy/benches/ref_from_suffix_dynamic_padding.rs	rust/zerocopy	vendored	10	9	1	0	none	RUST	
+rust/zerocopy/benches/ref_from_suffix_dynamic_size.rs	rust/zerocopy	vendored	10	9	1	0	none	RUST	
+rust/zerocopy/benches/ref_from_suffix_static_size.rs	rust/zerocopy	vendored	10	9	1	0	none	RUST	
+rust/zerocopy/benches/ref_from_suffix_with_elems_dynamic_padding.rs	rust/zerocopy	vendored	13	12	1	0	none	RUST	
+rust/zerocopy/benches/ref_from_suffix_with_elems_dynamic_size.rs	rust/zerocopy	vendored	13	12	1	0	none	RUST	
+rust/zerocopy/benches/split_at_dynamic_padding.rs	rust/zerocopy	vendored	12	10	1	0	none	RUST	
+rust/zerocopy/benches/split_at_dynamic_size.rs	rust/zerocopy	vendored	12	10	1	0	none	RUST	
+rust/zerocopy/benches/split_at_unchecked_dynamic_padding.rs	rust/zerocopy	vendored	12	10	3	0	none	RUST	
+rust/zerocopy/benches/split_at_unchecked_dynamic_size.rs	rust/zerocopy	vendored	12	10	3	0	none	RUST	
+rust/zerocopy/benches/split_via_immutable_dynamic_padding.rs	rust/zerocopy	vendored	11	9	1	0	none	RUST	
+rust/zerocopy/benches/split_via_immutable_dynamic_size.rs	rust/zerocopy	vendored	11	9	1	0	none	RUST	
+rust/zerocopy/benches/split_via_runtime_check_dynamic_padding.rs	rust/zerocopy	vendored	11	9	1	0	none	RUST	
+rust/zerocopy/benches/split_via_runtime_check_dynamic_size.rs	rust/zerocopy	vendored	11	9	1	0	none	RUST	
+rust/zerocopy/benches/split_via_unchecked_dynamic_padding.rs	rust/zerocopy	vendored	11	9	3	0	none	RUST	
+rust/zerocopy/benches/split_via_unchecked_dynamic_size.rs	rust/zerocopy	vendored	11	9	3	0	none	RUST	
+rust/zerocopy/benches/transmute.rs	rust/zerocopy	vendored	16	13	1	0	none	RUST	
+rust/zerocopy/benches/transmute_ref_dynamic_size.rs	rust/zerocopy	vendored	16	13	1	0	none	RUST	
+rust/zerocopy/benches/transmute_ref_static_size.rs	rust/zerocopy	vendored	15	12	1	0	none	RUST	
+rust/zerocopy/benches/try_read_from_bytes.rs	rust/zerocopy	vendored	7	6	1	0	none	RUST	
+rust/zerocopy/benches/try_read_from_prefix.rs	rust/zerocopy	vendored	10	9	1	0	none	RUST	
+rust/zerocopy/benches/try_read_from_suffix.rs	rust/zerocopy	vendored	10	9	1	0	none	RUST	
+rust/zerocopy/benches/try_ref_from_bytes_dynamic_padding.rs	rust/zerocopy	vendored	7	6	1	0	none	RUST	
+rust/zerocopy/benches/try_ref_from_bytes_dynamic_size.rs	rust/zerocopy	vendored	7	6	1	0	none	RUST	
+rust/zerocopy/benches/try_ref_from_bytes_static_size.rs	rust/zerocopy	vendored	7	6	1	0	none	RUST	
+rust/zerocopy/benches/try_ref_from_bytes_with_elems_dynamic_padding.rs	rust/zerocopy	vendored	10	9	1	0	none	RUST	
+rust/zerocopy/benches/try_ref_from_bytes_with_elems_dynamic_size.rs	rust/zerocopy	vendored	10	9	1	0	none	RUST	
+rust/zerocopy/benches/try_ref_from_prefix_dynamic_padding.rs	rust/zerocopy	vendored	10	9	1	0	none	RUST	
+rust/zerocopy/benches/try_ref_from_prefix_dynamic_size.rs	rust/zerocopy	vendored	10	9	1	0	none	RUST	
+rust/zerocopy/benches/try_ref_from_prefix_static_size.rs	rust/zerocopy	vendored	10	9	1	0	none	RUST	
+rust/zerocopy/benches/try_ref_from_prefix_with_elems_dynamic_padding.rs	rust/zerocopy	vendored	13	12	1	0	none	RUST	
+rust/zerocopy/benches/try_ref_from_prefix_with_elems_dynamic_size.rs	rust/zerocopy	vendored	13	12	1	0	none	RUST	
+rust/zerocopy/benches/try_ref_from_suffix_dynamic_padding.rs	rust/zerocopy	vendored	10	9	1	0	none	RUST	
+rust/zerocopy/benches/try_ref_from_suffix_dynamic_size.rs	rust/zerocopy	vendored	10	9	1	0	none	RUST	
+rust/zerocopy/benches/try_ref_from_suffix_static_size.rs	rust/zerocopy	vendored	10	9	1	0	none	RUST	
+rust/zerocopy/benches/try_ref_from_suffix_with_elems_dynamic_padding.rs	rust/zerocopy	vendored	13	12	1	0	none	RUST	
+rust/zerocopy/benches/try_ref_from_suffix_with_elems_dynamic_size.rs	rust/zerocopy	vendored	13	12	1	0	none	RUST	
+rust/zerocopy/benches/try_transmute.rs	rust/zerocopy	vendored	16	13	1	0	none	RUST	
+rust/zerocopy/benches/try_transmute_ref_dynamic_size.rs	rust/zerocopy	vendored	18	15	1	0	none	RUST	
+rust/zerocopy/benches/try_transmute_ref_static_size.rs	rust/zerocopy	vendored	17	14	1	0	none	RUST	
+rust/zerocopy/benches/write_to_dynamic_size.rs	rust/zerocopy	vendored	9	7	1	0	none	RUST	
+rust/zerocopy/benches/write_to_prefix_dynamic_size.rs	rust/zerocopy	vendored	12	10	1	0	none	RUST	
+rust/zerocopy/benches/write_to_prefix_static_size.rs	rust/zerocopy	vendored	12	10	1	0	none	RUST	
+rust/zerocopy/benches/write_to_static_size.rs	rust/zerocopy	vendored	9	7	1	0	none	RUST	
+rust/zerocopy/benches/write_to_suffix_dynamic_size.rs	rust/zerocopy	vendored	12	10	1	0	none	RUST	
+rust/zerocopy/benches/write_to_suffix_static_size.rs	rust/zerocopy	vendored	12	10	1	0	none	RUST	
+rust/zerocopy/benches/zero_dynamic_padding.rs	rust/zerocopy	vendored	9	7	1	0	none	RUST	
+rust/zerocopy/benches/zero_dynamic_size.rs	rust/zerocopy	vendored	9	7	1	0	none	RUST	
+rust/zerocopy/benches/zero_static_size.rs	rust/zerocopy	vendored	9	7	1	0	none	RUST	
+rust/zerocopy/src/byte_slice.rs	rust/zerocopy	vendored	434	165	37	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy/src/byteorder.rs	rust/zerocopy	vendored	1596	1192	1	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy/src/deprecated.rs	rust/zerocopy	vendored	281	237	0	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy/src/error.rs	rust/zerocopy	vendored	1350	714	5	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy/src/impls.rs	rust/zerocopy	vendored	2389	1473	54	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy/src/layout.rs	rust/zerocopy	vendored	2227	1254	10	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy/src/lib.rs	rust/zerocopy	vendored	7614	2603	38	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy/src/macros.rs	rust/zerocopy	vendored	1825	819	16	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy/src/pointer/inner.rs	rust/zerocopy	vendored	754	287	34	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy/src/pointer/invariant.rs	rust/zerocopy	vendored	298	110	8	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy/src/pointer/mod.rs	rust/zerocopy	vendored	410	185	25	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy/src/pointer/ptr.rs	rust/zerocopy	vendored	1586	756	53	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy/src/pointer/transmute.rs	rust/zerocopy	vendored	522	174	27	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy/src/ref.rs	rust/zerocopy	vendored	1358	703	36	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy/src/split_at.rs	rust/zerocopy	vendored	1090	428	30	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy/src/util/macro_util.rs	rust/zerocopy	vendored	1310	795	24	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy/src/util/macros.rs	rust/zerocopy	vendored	1067	682	19	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy/src/util/mod.rs	rust/zerocopy	vendored	944	496	33	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+rust/zerocopy/src/wrappers.rs	rust/zerocopy	vendored	1034	491	36	0	(BSD-2-Clause OR Apache-2.0) OR MIT	RUST	
+samples/rust/hostprogs/a.rs	samples/rust/hostprogs	host-tool	7	3	0	0	GPL-2.0	RUST	
+samples/rust/hostprogs/b.rs	samples/rust/hostprogs	host-tool	5	1	0	0	GPL-2.0	RUST	
+samples/rust/hostprogs/single.rs	samples/rust/hostprogs	host-tool	12	6	0	0	GPL-2.0	RUST	
+samples/rust/rust_configfs.rs	samples/rust	sample	191	148	0	0	GPL-2.0	CONFIGFS [RUST]	InPlaceModule,alloc,configfs,new_mutex,page,prelude,sync
+samples/rust/rust_debugfs.rs	samples/rust	sample	179	132	0	0	GPL-2.0	DRIVER CORE, KOBJECTS, DEBUGFS AND SYSFS	acpi,acpi_device_table,debugfs,device,kvec,module_platform_driver,new_mutex,of,platform,prelude,sizes,str,sync
+samples/rust/rust_debugfs_scoped.rs	samples/rust	sample	147	125	0	0	GPL-2.0	DRIVER CORE, KOBJECTS, DEBUGFS AND SYSFS	Module,ThisModule,debugfs,new_mutex,prelude,sizes,str,sync,uaccess
+samples/rust/rust_dma.rs	samples/rust	sample	142	113	3	0	GPL-2.0	DMA MAPPING & SCATTERLIST API [RUST]	device,dma,io,module_pci_driver,page,pci,pci_device_table,prelude,scatterlist,sync,transmute
+samples/rust/rust_driver_auxiliary.rs	samples/rust	sample	202	162	2	0	GPL-2.0	AUXILIARY BUS DRIVER	InPlaceModule,ModuleMetadata,ThisModule,auxiliary,auxiliary_device_table,device,driver,new_mutex,pci,pci_device_table,prelude,sync,types
+samples/rust/rust_driver_faux.rs	samples/rust	sample	34	24	0	0	GPL-2.0-only	DRIVER CORE, KOBJECTS, DEBUGFS AND SYSFS	Module,faux,prelude
+samples/rust/rust_driver_i2c.rs	samples/rust	sample	71	54	0	0	GPL-2.0	I2C SUBSYSTEM [RUST]	acpi,acpi_device_table,device,i2c,i2c_device_table,module_i2c_driver,of,of_device_table,prelude
+samples/rust/rust_driver_pci.rs	samples/rust	sample	194	148	0	0	GPL-2.0	PCI SUBSYSTEM [RUST]	device,io,module_pci_driver,num,pci,pci_device_table,prelude
+samples/rust/rust_driver_platform.rs	samples/rust	sample	192	102	0	0	GPL-2.0	DRIVER CORE, KOBJECTS, DEBUGFS AND SYSFS	acpi,acpi_device_table,device,module_platform_driver,of,of_device_table,platform,prelude,str,sync
+samples/rust/rust_driver_serdev.rs	samples/rust	sample	88	73	0	0	GPL-2.0	SERIAL DEVICE BUS	acpi,acpi_device_table,device,module_serdev_device_driver,of,of_device_table,prelude,serdev,sync
+samples/rust/rust_driver_usb.rs	samples/rust	sample	54	42	0	0	GPL-2.0	RUST	device,module_usb_driver,prelude,sync,usb,usb_device_table
+samples/rust/rust_i2c_client.rs	samples/rust	sample	148	68	0	0	GPL-2.0	I2C SUBSYSTEM [RUST]	acpi,acpi_device_table,device,devres,i2c,module_platform_driver,of,of_device_table,platform,prelude,sync,try_pin_init
+samples/rust/rust_minimal.rs	samples/rust	sample	56	46	0	0	GPL-2.0	RUST	Module,prelude
+samples/rust/rust_misc_device.rs	samples/rust	sample	291	155	0	0	GPL-2.0	CHAR and MISC DRIVERS	InPlaceModule,device,fs,ioctl,iov,miscdevice,new_mutex,prelude,sync,uaccess
+samples/rust/rust_print_main.rs	samples/rust	sample	117	75	2	0	GPL-2.0	RUST	Module,declare_trace,fmt,pr_cont,prelude,sync
+samples/rust/rust_soc.rs	samples/rust	sample	78	65	0	0	GPL-2.0	DRIVER CORE, KOBJECTS, DEBUGFS AND SYSFS	acpi,acpi_device_table,device,module_platform_driver,of,of_device_table,platform,prelude,soc,str,sync
+scripts/generate_rust_target.rs	scripts	host-tool	288	222	0	0	GPL-2.0	RUST	
+scripts/rustdoc_test_builder.rs	scripts	host-tool	78	31	0	0	GPL-2.0	KERNEL UNIT TESTING FRAMEWORK (KUnit)	
+scripts/rustdoc_test_gen.rs	scripts	host-tool	291	123	0	0	GPL-2.0	KERNEL UNIT TESTING FRAMEWORK (KUnit)	
+tools/perf/tests/workloads/code_with_type.rs	tools/perf/tests/workloads	host-tool	27	21	0	0	GPL-2.0	PERFORMANCE EVENTS SUBSYSTEM	

@@ -5,6 +5,8 @@ use std::path::Path;
 
 use mos_core::cpio;
 
+pub mod kernel_rust;
+
 /// One thing to put in an initramfs.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Entry {
