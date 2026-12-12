@@ -67,9 +67,10 @@ stdtests arch panic="abort": (build arch)
 userland arch: (std-harness arch) (stdtests arch "abort") (stdtests arch "unwind") (embassy-test arch)
     @echo "userland {{arch}}: ok"
 
-# the middleware multicall binary as PID 1 (mw: path of the static executable)
-mw-test arch mw: (build arch)
-    scripts/mw-test.sh {{arch}} {{mw}}
+# the middleware multicall binary as PID 1 (mw: path of the static executable);
+# with embassy="yes", its shell also runs embassy-demo
+mw-test arch mw embassy="": (build arch)
+    scripts/mw-test.sh {{arch}} {{mw}} {{ if embassy == "" { "" } else { "\"$(nix build --no-link --print-out-paths .#apps-" + arch + ")/bin/embassy-demo\"" } }}
 
 # list the permissively licensed Rust files of a Linux kernel tag or tree (docs/kernel-rust/TAG)
 kernel-rust src="v7.3":
