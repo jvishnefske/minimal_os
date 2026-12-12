@@ -46,6 +46,6 @@ std-harness-host arch:
 mw-test arch mw: (build arch)
     scripts/mw-test.sh {{arch}} {{mw}}
 
-# inventory the Rust code of a Linux kernel tag or tree (docs/kernel-rust/TAG)
+# list the permissively licensed Rust files of a Linux kernel tag or tree (docs/kernel-rust/TAG)
 kernel-rust src="v7.3":
     scripts/kernel-rust-inventory.sh {{src}}
