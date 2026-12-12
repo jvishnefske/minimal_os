@@ -47,3 +47,90 @@ pub trait Hal: PhysMem {
         (0, 0)
     }
 }
+
+/// The width of a device register access.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Width {
+    /// 8 bits
+    W8 = 1,
+    /// 16 bits
+    W16 = 2,
+    /// 32 bits
+    W32 = 4,
+    /// 64 bits
+    W64 = 8,
+}
+
+impl Width {
+    /// The access size in bytes.
+    pub const fn bytes(self) -> u64 {
+        self as u64
+    }
+    /// The largest value an access of this width carries.
+    pub const fn max(self) -> u64 {
+        match self {
+            Width::W8 => 0xff,
+            Width::W16 => 0xffff,
+            Width::W32 => 0xffff_ffff,
+            Width::W64 => u64::MAX,
+        }
+    }
+}
+
+/// A memory-ordering barrier between memory and device accesses.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Barrier {
+    /// earlier writes (to memory or registers) are visible before later ones
+    Write,
+    /// earlier reads complete before later reads
+    Read,
+    /// all earlier accesses complete before any later one
+    Full,
+}
+
+/// An interrupt specifier as the platform describes it (device-tree cells).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct IrqSpec {
+    /// the specifier's cells; the first `len` are valid
+    pub cells: [u32; 4],
+    /// number of valid cells
+    pub len: u8,
+}
+
+impl IrqSpec {
+    /// A specifier from up to four cells (more are refused).
+    pub fn new(cells: &[u32]) -> Option<Self> {
+        let mut s = IrqSpec { cells: [0; 4], len: u8::try_from(cells.len()).ok()? };
+        s.cells.get_mut(..cells.len())?.copy_from_slice(cells);
+        Some(s)
+    }
+    /// The valid cells.
+    pub fn as_slice(&self) -> &[u32] {
+        &self.cells[..self.len as usize]
+    }
+}
+
+/// The privileged primitives device drivers need (clean-room spec 01,
+/// DM-2): register accesses with device-memory semantics, barriers, a
+/// clock, interrupt-line control and a log. Every register access must lie
+/// inside a window the platform declared as device memory; the HAL refuses
+/// anything else.
+pub trait DevIo: PhysMem {
+    /// Read the register at physical address `pa`; `None` if the access is
+    /// not inside a declared device window.
+    fn mmio_read(&mut self, pa: u64, width: Width) -> Option<u64>;
+    /// Write the register at physical address `pa`; `false` if refused.
+    fn mmio_write(&mut self, pa: u64, width: Width, value: u64) -> bool;
+    /// Order memory and device accesses.
+    fn barrier(&mut self, kind: Barrier);
+    /// Nanoseconds since boot, monotonic (the same clock as [`Hal::now_ns`]).
+    fn clock_ns(&self) -> u64;
+    /// Enable or disable an interrupt line; `false` when the platform has
+    /// no interrupt routing for it yet (the first version polls).
+    fn irq_set_enabled(&mut self, irq: IrqSpec, on: bool) -> bool {
+        let _ = (irq, on);
+        false
+    }
+    /// A kernel log line from the driver layer.
+    fn log(&mut self, args: core::fmt::Arguments);
+}
