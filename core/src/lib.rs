@@ -38,6 +38,7 @@ pub mod sock;
 pub mod syscall;
 pub mod task;
 pub mod tty;
+pub mod virtio;
 
 #[cfg(test)]
 mod tests;
