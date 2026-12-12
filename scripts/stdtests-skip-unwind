@@ -1,0 +1,3 @@
+# Tests of std's suite that scripts/stdtests.sh skips under panic=unwind:
+# this one takes 2^30 read locks, too slow under QEMU's TCG.
+rwlock::test_rwlock_max_readers

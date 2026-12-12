@@ -543,8 +543,12 @@ QEMU tests are the boots of `scripts/qemu-test.sh` and
 `just gate` runs the whole gate locally: `check` (rustfmt, clippy with
 warnings as errors for the host and both bare-metal targets, shellcheck),
 `test` (host unit tests), `coverage` (line coverage of the host tests against
-a floor that only goes up) and `qemu-test` for both architectures. GitHub
-Actions runs all of it except the QEMU boots; see `README.md`.
+a floor that only goes up) and `qemu-test` for both architectures. On top of
+that, `just userland ARCH` runs programs built with rust-std's std on the
+kernel: rust-std's examples, std's own test suite under `panic=abort` and
+`panic=unwind`, and `apps/embassy-demo` (embassy's executor and time driver
+on std). GitHub Actions runs both on every push and pull request; see
+`README.md`.
 
 ## Other limitations
 
