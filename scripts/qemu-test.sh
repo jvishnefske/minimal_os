@@ -103,9 +103,11 @@ EOF
 #   virtio-blk-masked (aarch64): the negative control. With mos.irq_off the
 #   disk's interrupt line stays masked at the controller, and a child's read
 #   of sector 0 must still be blocked 2 s later, the virtio0 count unmoved,
-#   although at least 1000 timer interrupts passed and the scheduler ran
-#   after each. If anything polled the device (the scheduler, the tick, a
-#   retried syscall) the request would complete: the child's read would
+#   although at least 1000 timer interrupts passed, the scheduler ran after
+#   each, and the parent made the kernel retry every blocked system call 20
+#   times (a byte through a pipe is such an event). If anything polled the
+#   device (the scheduler, the tick, a retried syscall) the request would
+#   complete: the child's read would
 #   return, it would print "blktest: FAIL the read completed with the
 #   interrupt line masked" and exit, and the parent would find it gone and
 #   exit with status 1. A request completes because the interrupt was
