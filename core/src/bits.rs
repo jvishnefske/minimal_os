@@ -73,8 +73,12 @@ pub trait BitEnum: Copy + Sized {
 /// Declare an enumeration usable as a bit-field type: a fieldless `enum`
 /// with explicit values, implementing [`BitEnum`].
 ///
-/// ```ignore
-/// bitenum! { pub enum Mode { Off = 0, On = 1 } }
+/// ```
+/// use mos_core::bits::BitEnum;
+/// mos_core::bitenum! { pub enum Mode { Off = 0, On = 1 } }
+/// assert_eq!(Mode::from_bits(1), Some(Mode::On));
+/// assert_eq!(Mode::from_bits(2), None);
+/// assert_eq!(Mode::Off.to_bits(), 0);
 /// ```
 #[macro_export]
 macro_rules! bitenum {
@@ -104,12 +108,18 @@ macro_rules! bitenum {
 /// - `name, set_name: enum TYPE = HI..LO;` a [`BitEnum`]; reading a bit
 ///   pattern that is not an enumerator is an error.
 ///
-/// ```ignore
-/// bitfield! {
+/// ```
+/// use mos_core::bits::FieldOverflow;
+/// mos_core::bitfield! {
 ///     pub struct Ctl(u32);
 ///     enable, set_enable: bool = 0;
 ///     level, set_level: uint u8 = 4..1;
 /// }
+/// let ctl = Ctl::new().set_enable(true).set_level(5).unwrap();
+/// assert_eq!(ctl.raw(), 0b0_1011);
+/// assert!(ctl.enable());
+/// assert_eq!(ctl.level(), 5);
+/// assert_eq!(ctl.set_level(16), Err(FieldOverflow));
 /// ```
 #[macro_export]
 macro_rules! bitfield {
