@@ -420,9 +420,14 @@ QEMU tests are the boots of `scripts/qemu-test.sh` and
     `/proc/interrupts` rises by at least one per request, the data read
     back is the data written, and the host finds it in the disk image) and
     `virtio-blk-masked` (the negative control, `mos.irq_off=virtio0`: a
-    child's read is still blocked after 2 s and more than 1000 ticks, the
-    `virtio0` count has not moved). If any path completed requests without
-    the interrupt, the child's read would return and the test would fail.
+    child's read is still blocked after 2 s, more than 1000 ticks and 20
+    wake-up events the parent causes on purpose, and the `virtio0` count
+    has not moved). If any path completed requests without the interrupt,
+    on a tick or on a retry, the child's read would return and the test
+    would fail. This was tried: with the driver's check for a notice
+    removed, the boot ends with `blktest: FAIL the read completed with the
+    interrupt line masked (returned 512)` and exit status 1, and 18 of the
+    host tests of `blkio.rs` fail.
   - QEMU (both): `ramdisk` (the same system calls on a device without an
     interrupt).
 - **IRQ-10 Devices from firmware.** On aarch64 the interrupt controller,

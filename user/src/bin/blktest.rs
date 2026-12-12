@@ -17,7 +17,10 @@
 //! `mos.irq_off=IRQNAME`. A child reads one sector. [`MASKED_WAIT_MS`] later
 //! it must still be blocked in that read and the interrupt count must not
 //! have moved, although at least [`MASKED_MIN_TICKS`] timer interrupts, and
-//! so as many passes of the scheduler, went by: nothing polls the device.
+//! so as many passes of the scheduler, went by, and although the parent
+//! caused [`MASKED_EVENTS`] wake-up events meanwhile (a byte through a pipe
+//! makes the kernel run every blocked system call again, the child's read
+//! included): nothing polls the device, neither on a tick nor on a retry.
 //! Had anything completed the request, the child would have printed a FAIL
 //! line and exited.
 
@@ -51,6 +54,8 @@ const PATH_LEN: usize = 64;
 const PROC_LEN: usize = 2048;
 /// How long `masked` leaves the child in its read, in milliseconds.
 const MASKED_WAIT_MS: u64 = 2_000;
+/// Wake-up events the parent causes during that time, evenly spaced.
+const MASKED_EVENTS: u64 = 20;
 /// Timer interrupts that must pass during that time (1000 Hz tick).
 const MASKED_MIN_TICKS: u64 = 1_000;
 /// How long the killed child of `masked` may take to die, in milliseconds.
@@ -362,6 +367,10 @@ fn masked_counts(label: &str, irq: &str) -> Option<(u64, u64)> {
 /// `masked`: with the device's interrupt line masked, a read never ends.
 fn masked(target: &Target, irq: &str) -> bool {
     let Some((irq_before, timer_before)) = masked_counts("before", irq) else { return false };
+    let mut pipe = [0i32; 2];
+    if sys(nr::PIPE2, &[pipe.as_mut_ptr() as usize, 0]) != 0 {
+        return fail!("pipe2 failed");
+    }
     println!("blktest: ready masked");
     let start = now_ms();
     let pid = sys(nr::CLONE, &[SIGCHLD, 0, 0, 0, 0]);
@@ -380,11 +389,23 @@ fn masked(target: &Target, irq: &str) -> bool {
         mos_user::exit(1);
     }
 
-    sleep_ms(MASKED_WAIT_MS);
+    // While the child waits, things happen: each byte through the pipe is
+    // an event after which the kernel runs every blocked system call
+    // again. A kernel that looked at the device on such a retry would
+    // complete the child's read here.
+    let mut ok = true;
+    for _ in 0..MASKED_EVENTS {
+        sleep_ms(MASKED_WAIT_MS / MASKED_EVENTS);
+        let mut byte = [0x55u8];
+        let wrote = sys(nr::WRITE, &[pipe[1] as usize, byte.as_ptr() as usize, 1]);
+        let read = sys(nr::READ, &[pipe[0] as usize, byte.as_mut_ptr() as usize, 1]);
+        if (wrote, read) != (1, 1) {
+            ok = fail!("a byte through the pipe: write returned {wrote}, read {read}");
+        }
+    }
     let ms = now_ms() - start;
     let mut status = 0u32;
     let reaped = sys(nr::WAIT4, &[pid as usize, &raw mut status as usize, WNOHANG, 0]);
-    let mut ok = true;
     if reaped != 0 {
         ok = fail!("the child did not stay blocked in its read: wait4 returned {reaped}, status {status:#x}");
     }
@@ -418,7 +439,7 @@ fn masked(target: &Target, irq: &str) -> bool {
     let Some((irq_after, timer_after)) = after else { return false };
     if ok {
         println!(
-            "blktest: masked: the read was still blocked after {ms} ms, {irq} irqs {irq_before} -> {irq_after}, timer irqs {timer_before} -> {timer_after}"
+            "blktest: masked: the read was still blocked after {ms} ms and {MASKED_EVENTS} wake-ups, {irq} irqs {irq_before} -> {irq_after}, timer irqs {timer_before} -> {timer_after}"
         );
     }
     ok
