@@ -642,8 +642,8 @@ crate::bitfield! {
     pub struct Ctl(u32);
     /// go
     go, set_go: bool = 0;
-    /// mode
-    mode, set_mode: uint u8 = 3..1;
+    /// speed: a 3-bit field, named so it is not read as a file mode
+    speed, set_speed: uint u8 = 3..1;
 }
 crate::reg_value!(Ctl, u32);
 
@@ -679,7 +679,7 @@ fn typed_registers_land_at_their_offset_and_width() {
     let io = &mut w.io;
     io.events.clear();
     assert_eq!(win.get::<Ident, _>(io), Ok(0x7472_6976));
-    win.set::<Control, _>(io, Ctl::new().set_go(true).set_mode(5).unwrap()).unwrap();
+    win.set::<Control, _>(io, Ctl::new().set_go(true).set_speed(5).unwrap()).unwrap();
     win.set::<Bell, _>(io, 1).unwrap();
     assert_eq!(win.get::<Stat, _>(io), Ok(0xbeef));
     win.set::<Counter, _>(io, 1 << 40).unwrap();
@@ -697,7 +697,7 @@ fn typed_registers_land_at_their_offset_and_width() {
     // read-modify-write: exactly one read and one write
     io.events.clear();
     let v = win.modify::<Control, _>(io, |c| c.set_go(false)).unwrap();
-    assert_eq!((v.mode(), v.go()), (5, false));
+    assert_eq!((v.speed(), v.go()), (5, false));
     assert_eq!(io.events, [Ev::Read(0x2004, Width::W32), Ev::Write(0x2004, Width::W32, 0xa)]);
     // arrays: element offsets and index bounds
     io.events.clear();
