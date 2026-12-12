@@ -197,9 +197,20 @@ Details that follow from the model:
 - A request that gets no completion in 30 s (`BLK_TIMEOUT_NS`) is given up:
   the device is reset so it no longer touches any buffer, everything in
   flight fails with `EIO` and the device takes no more requests.
-- Only SIGKILL ends the wait early, as on Linux. The request stays in
-  flight; its completion is dropped when it arrives and its buffer goes
-  back to the device then (`Kernel::blk_orphans`).
+- A request belongs to the system call that made it, for as long as each
+  pass of the call comes back to wait for it. Only SIGKILL ends the wait
+  early. When the call ends another way (the thread is killed, or its
+  descriptor is closed or replaced under it and the retry fails or parks
+  elsewhere), the request is orphaned (`Kernel::blk_orphans`): the thread's
+  next call starts a request of its own, and the orphan's completion only
+  returns its buffer when it arrives.
+- Nobody waits for an orphan, so the next caller looks after it: every new
+  request first collects what the device has completed, and gives the
+  device up if an orphan has run out of time. Without that, killing a
+  process with every buffer in flight would leave the disk unusable.
+- A buffer is cleared each time the device hands it out, so one caller
+  cannot be shown what another left in the frame, even by a device that
+  claims to have written data it did not write.
 - Offset and length must be whole logical blocks (`EINVAL` otherwise, as
   with `O_DIRECT`), and one call moves at most a page: the driver's DMA
   buffers are single frames. Callers loop, as for any short count.
@@ -215,7 +226,13 @@ exists): the GIC's distributor and CPU interface registers and its phandle
 (the root's interrupt parent, which must be a GICv2), the virtual timer's
 interrupt, the console PL011's registers and interrupt (`stdout-path`,
 through `/aliases`, else the first PL011), and the PL031. A tree without a
-GICv2 or a timer interrupt stops the boot with a message. Every other
+GICv2 or a timer interrupt, or whose timer interrupt the GIC's binding
+cannot translate, stops the boot with a message. The tree is firmware data
+and is treated as such: before an address from it is used, the register
+block must be word aligned, as large as the offsets the machine layer
+accesses, and inside the range the boot page tables map as device memory.
+The GIC is put into a known state first (every line disabled, not pending,
+not active), whatever the firmware left. Every other
 device is a record in the driver model, made from its node
 (`dev::platform::discover_in`): on `virt`, the 32 virtio-mmio slots, of
 which the transport driver binds all and the block driver binds those that
@@ -411,6 +428,12 @@ QEMU tests are the boots of `scripts/qemu-test.sh` and
     `a_failed_request_is_an_io_error`,
     `a_signal_waits_for_the_block_request`,
     `a_killed_reader_gives_its_buffer_back`,
+    `sigkill_ends_a_block_wait_even_behind_another_signal`,
+    `a_request_whose_call_ended_is_not_taken_over_by_the_next_call`,
+    `orphans_holding_every_buffer_do_not_wedge_the_device`,
+    `orphans_of_a_dead_device_are_given_up_by_the_next_caller`,
+    `a_device_that_cannot_be_stopped_keeps_its_buffer_but_not_the_thread`,
+    `a_reused_buffer_does_not_carry_old_data`,
     `readers_beyond_the_buffer_pool_wait_their_turn`,
     `a_ram_disk_completes_without_an_interrupt`,
     `a_reap_looks_once_and_hands_each_completion_out_once`,
@@ -489,7 +512,16 @@ QEMU tests are the boots of `scripts/qemu-test.sh` and
   them do, and the QEMU boots cover the paths a normal boot takes.
 - A handler that reports "handled" without quieting a level-triggered
   device is not detected: the stuck-line guard counts only interrupts the
-  handler did not claim.
+  handler did not claim. A device whose interrupt status never clears
+  would be served on every return to user mode and starve it.
+- The checks of the machine layer on what the device tree says (register
+  blocks, the read-back of a trigger mode at the GIC and in the PC's
+  edge/level registers, the boot stopping without a controller or timer)
+  have no test that can make them fail: QEMU's tree is always well formed.
+- The QEMU tests need the host to keep up: `blktest masked` and `irqtest
+  silent` require 1000 timer interrupts in 2 s and 3 s (about 1950 and 2900
+  arrive on an idle host), so a host too loaded to deliver half the ticks
+  fails them.
 - The UART FIFOs are left as the machine set them (off under QEMU), so the
   console interrupts up to once per byte. Turning a FIFO on resets it,
   which would drop input that arrived before the kernel started.

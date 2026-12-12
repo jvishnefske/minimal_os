@@ -205,11 +205,12 @@ fn giving_up_stops_the_device_and_fails_what_was_in_flight() {
 
 #[test]
 fn a_device_without_dma_hands_out_heap_buffers() {
+    let mut io = H::default();
     let mut dev = BlockDev::<H>::new(Box::new(null(64, 512, 4)));
-    let b = dev.buffer(1024).unwrap();
+    let b = dev.buffer(&mut io, 1024).unwrap();
     assert!(matches!(&b, Buffer::Heap(v) if v.len() == 1024 && v.iter().all(|&x| x == 0)));
-    assert!(dev.buffer(4096).is_some());
-    assert!(dev.buffer(4097).is_none(), "at most a page");
+    assert!(dev.buffer(&mut io, 4096).is_some());
+    assert!(dev.buffer(&mut io, 4097).is_none(), "at most a page");
     // giving a heap buffer back is dropping it
     dev.release(b);
 }

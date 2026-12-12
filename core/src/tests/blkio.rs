@@ -77,9 +77,10 @@ fn read_at<F: TestFrame>(sim: &mut Sim<F>, tid: Pid, fd: u64, len: u64, off: u64
 }
 
 fn free_buffers<F: TestFrame>(sim: &mut Sim<F>) -> usize {
-    let dev = sim.k.blocks.get(BlockId(0)).unwrap();
+    let k = &mut sim.k;
+    let dev = k.blocks.get(BlockId(0)).unwrap();
     let mut held = Vec::new();
-    while let Some(b) = dev.buffer(512) {
+    while let Some(b) = dev.buffer(&mut k.hal, 512) {
         held.push(b);
     }
     let n = held.len();
@@ -215,6 +216,12 @@ fn block_io_arguments_are_checked<F: TestFrame>() {
     // size, block size, read-only
     let out = sim.alloc(1, 8);
     assert_eq!(sim.sys(1, Sys::Ioctl, &[fd, abi::BLKGETSIZE64, out]), 0);
+    assert_eq!(sim.u64_at(1, out), size);
+    // the request number is 32 bits: a C library that declares it `int`
+    // passes this one, whose top bit is set, sign-extended
+    sim.put(1, &[0; 8]);
+    let out = sim.alloc(1, 8);
+    assert_eq!(sim.sys(1, Sys::Ioctl, &[fd, abi::BLKGETSIZE64 | 0xffff_ffff_0000_0000, out]), 0);
     assert_eq!(sim.u64_at(1, out), size);
     assert_eq!(sim.sys(1, Sys::Ioctl, &[fd, abi::BLKSSZGET, out]), 0);
     assert_eq!(sim.u32_at(1, out), 512);
@@ -371,6 +378,171 @@ fn a_killed_reader_gives_its_buffer_back<F: TestFrame>() {
     assert_eq!(free_buffers(&mut sim), POOL);
 }
 
+/// A request belongs to the system call that made it. When that call ends
+/// another way (here its descriptor is closed under it by another thread,
+/// and the retry fails), the thread's next block call must start a request
+/// of its own, not take over the old one: that would report a write that
+/// was never made.
+fn a_request_whose_call_ended_is_not_taken_over_by_the_next_call<F: TestFrame>() {
+    let (mut sim, disk) = boot::<F>("init=/bin/init", 64, 0);
+    disk.sim.borrow_mut().hold = true;
+    let ctid = sim.alloc(1, 8);
+    let other = sim.thread(1, ctid);
+    let fd = sim.open(1, "/dev/blk0", abi::O_RDWR, 0) as u64;
+    let buf = sim.alloc(1, 512);
+    assert_eq!(pread(&mut sim, 1, fd, buf, 512, 7 * 512), None);
+    // the other thread closes the descriptor; the parked read runs again
+    // and fails
+    assert_eq!(sim.sys(other, Sys::Close, &[fd]), 0);
+    assert_eq!(sim.woke(1), err(Errno::EBADF));
+    assert!(sim.k.threads[&1].blk.is_none(), "the request is nobody's now");
+    assert_eq!((sim.k.blk_orphans.len(), free_buffers(&mut sim)), (1, POOL - 1));
+    // the thread's next call on the device is a request of its own
+    let fd = sim.open(1, "/dev/blk0", abi::O_RDWR, 0) as u64;
+    let data = sim.put(1, &[0xc4; 512]);
+    assert_eq!(sim.try_sys(1, Sys::Pwrite64, &[fd, data, 512, 2 * 512]), None);
+    assert_eq!(disk.state.borrow().headers.len(), 2, "submitted, not answered from the old request");
+    disk.sim.borrow_mut().release(&mut sim.k.hal.mem);
+    deliver(&mut sim);
+    assert_eq!(sim.woke(1), 512);
+    assert_eq!(&disk.state.borrow().data[2 * 512..3 * 512], &[0xc4; 512][..]);
+    assert!(sim.k.blk_orphans.is_empty() && sim.k.blk_done.is_empty());
+    assert_eq!(free_buffers(&mut sim), POOL);
+
+    // the same when the retry parks for something else: the descriptor now
+    // names a pipe, and the thread waits for that, as any reader of a pipe
+    // does (a signal interrupts it)
+    const HANDLER: u64 = 0x40_1800;
+    assert_eq!(sigaction(&mut sim, 1, abi::SIGUSR1, HANDLER, 0, 0), 0);
+    assert_eq!(sim.try_sys(1, Sys::Read, &[fd, buf, 512]), None);
+    let pipe = sim.alloc(1, 8);
+    assert_eq!(sim.sys(other, Sys::Pipe2, &[pipe, 0]), 0);
+    let rd = sim.u32_at(other, pipe) as u64;
+    assert_eq!(sim.sys(other, Sys::Dup3, &[rd, fd, 0]), fd as i64);
+    sim.pump();
+    assert!(sim.blocked(1) && sim.k.threads[&1].blk.is_none());
+    assert_eq!(sim.k.blk_orphans.len(), 1);
+    assert_eq!(sim.sys(other, Sys::Tgkill, &[1, 1, abi::SIGUSR1 as u64]), 0);
+    sim.pump();
+    let f = &sim.k.threads[&1].frame;
+    assert_eq!((f.pc(), f.arg0()), (HANDLER, abi::SIGUSR1 as u64), "the signal interrupted the wait: it is no block device wait any more");
+}
+
+/// Requests whose threads are gone still hold their buffers until their
+/// completions are collected, and nobody is waiting to collect them. The
+/// next caller does it before it asks for a buffer, so that killing a
+/// process with the whole pool in flight does not take the disk with it.
+fn orphans_holding_every_buffer_do_not_wedge_the_device<F: TestFrame>() {
+    let (mut sim, disk) = boot::<F>("init=/bin/init", 64, 0);
+    disk.sim.borrow_mut().hold = true;
+    for i in 0..POOL as u64 {
+        let c = sim.fork(1);
+        let fd = sim.open(c, "/dev/blk0", 0, 0) as u64;
+        let buf = sim.alloc(c, 512);
+        assert_eq!(pread(&mut sim, c, fd, buf, 512, i * 512), None);
+        sim.k.exit_process(c, 9);
+    }
+    assert_eq!((sim.k.blk_orphans.len(), free_buffers(&mut sim)), (POOL, 0));
+    // a reader that comes now has to wait: no buffer, no request
+    let fd = sim.open(1, "/dev/blk0", 0, 0) as u64;
+    let buf = sim.alloc(1, 512);
+    assert_eq!(pread(&mut sim, 1, fd, buf, 512, 9 * 512), None);
+    assert_eq!(disk.state.borrow().headers.len(), POOL);
+    // the device completes the orphans; the interrupt runs the reader
+    // again, which collects them, gets a buffer and submits
+    disk.sim.borrow_mut().hold = false;
+    disk.sim.borrow_mut().release(&mut sim.k.hal.mem);
+    deliver(&mut sim);
+    assert!(sim.k.blk_orphans.is_empty());
+    assert_eq!(disk.state.borrow().headers.len(), POOL + 1);
+    deliver(&mut sim);
+    assert_eq!(sim.woke(1), 512);
+    assert_eq!(sim.get(1, buf, 512), [9u8; 512]);
+    assert_eq!(free_buffers(&mut sim), POOL);
+}
+
+/// The same with a device that never answers: nobody waits for the
+/// orphans, so nobody would give the device up on their behalf. The caller
+/// that finds no buffer does, once an orphan has run out of time.
+fn orphans_of_a_dead_device_are_given_up_by_the_next_caller<F: TestFrame>() {
+    let (mut sim, disk) = boot::<F>("init=/bin/init", 64, 0);
+    disk.sim.borrow_mut().hold = true;
+    for i in 0..POOL as u64 {
+        let c = sim.fork(1);
+        let fd = sim.open(c, "/dev/blk0", 0, 0) as u64;
+        let buf = sim.alloc(c, 512);
+        assert_eq!(pread(&mut sim, c, fd, buf, 512, i * 512), None);
+        sim.k.exit_process(c, 9);
+    }
+    let fd = sim.open(1, "/dev/blk0", 0, 0) as u64;
+    let buf = sim.alloc(1, 512);
+    assert_eq!(pread(&mut sim, 1, fd, buf, 512, 0), None);
+    sim.advance(BLK_TIMEOUT_NS / 2);
+    assert!(sim.blocked(1));
+    sim.advance(BLK_TIMEOUT_NS / 2 + 1);
+    assert_eq!(sim.woke(1), err(Errno::EIO), "the device was stopped and takes nothing more");
+    assert!(sim.console().contains("[mos] blk0: no completion in 30 s"), "{}", sim.console());
+    assert_eq!(*disk.sim.borrow().status_log.last().unwrap(), 0, "reset");
+    assert!(sim.k.blk_orphans.is_empty() && sim.k.blk_done.is_empty());
+    assert_eq!(free_buffers(&mut sim), POOL);
+}
+
+/// A device whose reset does not complete may still be using the buffers,
+/// so they are not taken back; the waiting thread is released all the
+/// same, and should its completion ever turn up, nobody waits for it.
+fn a_device_that_cannot_be_stopped_keeps_its_buffer_but_not_the_thread<F: TestFrame>() {
+    let (mut sim, disk) = boot::<F>("init=/bin/init", 64, 0);
+    disk.sim.borrow_mut().hold = true;
+    let fd = sim.open(1, "/dev/blk0", 0, 0) as u64;
+    let buf = sim.alloc(1, 512);
+    assert_eq!(pread(&mut sim, 1, fd, buf, 512, 0), None);
+    // the reset never reads back; the driver's bounded wait for it runs
+    // on the clock drivers read
+    disk.sim.borrow_mut().reset_lag = u32::MAX;
+    sim.k.hal.driver_clock_step = 1_000_000;
+    sim.advance(BLK_TIMEOUT_NS);
+    assert_eq!(sim.woke(1), err(Errno::EIO));
+    assert!(sim.console().contains("[mos] virtio-blk: reset failed"), "{}", sim.console());
+    assert_eq!(free_buffers(&mut sim), POOL - 1, "the device may still write to it");
+    assert_eq!(sim.k.blk_orphans.len(), 1);
+    assert_eq!(pread(&mut sim, 1, fd, buf, 512, 0), Some(err(Errno::EIO)));
+}
+
+/// SIGKILL ends the wait whatever else is pending with it.
+fn sigkill_ends_a_block_wait_even_behind_another_signal<F: TestFrame>() {
+    let (mut sim, disk) = boot::<F>("init=/bin/init", 64, 0);
+    disk.sim.borrow_mut().hold = true;
+    let c = sim.fork(1);
+    let fd = sim.open(c, "/dev/blk0", 0, 0) as u64;
+    let buf = sim.alloc(c, 512);
+    assert_eq!(pread(&mut sim, c, fd, buf, 512, 0), None);
+    // a signal with a lower number, which is the one a blocked call would
+    // be asked about first
+    assert_eq!(sim.sys(1, Sys::Kill, &[c as u64, abi::SIGINT as u64]), 0);
+    sim.advance(1_000_000);
+    assert!(sim.blocked(c), "not SIGKILL: the request goes on");
+    assert_eq!(sim.sys(1, Sys::Kill, &[c as u64, abi::SIGKILL as u64]), 0);
+    sim.pump();
+    let (pid, status) = sim.wait4(1, c as i64, 0).unwrap();
+    assert_eq!(pid, c as i64);
+    assert!(status == abi::SIGINT as u32 || status == abi::SIGKILL as u32, "killed: {status:#x}");
+    assert_eq!(sim.k.blk_orphans.len(), 1);
+}
+
+/// A buffer is cleared before it is used again: a device that claims to
+/// have written a read's data without writing it cannot hand one caller
+/// what another caller put into the same frame.
+fn a_reused_buffer_does_not_carry_old_data<F: TestFrame>() {
+    let (mut sim, disk) = boot::<F>("init=/bin/init", 64, 0);
+    let fd = sim.open(1, "/dev/blk0", abi::O_RDWR, 0) as u64;
+    let secret = sim.put(1, &[0x5e; 512]);
+    assert_eq!(sim.try_sys(1, Sys::Pwrite64, &[fd, secret, 512, 0]), None);
+    deliver(&mut sim);
+    assert_eq!(sim.woke(1), 512);
+    disk.state.borrow_mut().lie = true;
+    assert_eq!(read_at(&mut sim, 1, fd, 512, 512), vec![0u8; 512]);
+}
+
 /// More readers than the device has buffers: the extra one waits without a
 /// request in flight, and gets its turn when a completion frees a buffer.
 /// (Two readers refused at once must not keep waking each other: the
@@ -448,7 +620,6 @@ fn shutdown_unbinds_the_drivers<F: TestFrame>() {
     assert!(!sim.k.hal.enabled.contains(&LINE) && sim.k.irqs.find("virtio0").is_none());
     assert_eq!(*disk.sim.borrow().status_log.last().unwrap(), 0);
     // the request that was in flight ends with "no such device"
-    sim.k.generation += 1;
     assert_eq!(sim.woke(1), err(Errno::ENODEV));
     assert_eq!(pread(&mut sim, 1, fd, buf, 512, 0), Some(err(Errno::ENODEV)));
     assert_eq!(sim.sys(1, Sys::Lseek, &[fd, 0, 2]), err(Errno::ENODEV));
@@ -512,6 +683,12 @@ both_arches!(
     with_the_line_masked_a_block_request_never_completes,
     a_signal_waits_for_the_block_request,
     a_killed_reader_gives_its_buffer_back,
+    a_request_whose_call_ended_is_not_taken_over_by_the_next_call,
+    orphans_holding_every_buffer_do_not_wedge_the_device,
+    orphans_of_a_dead_device_are_given_up_by_the_next_caller,
+    a_device_that_cannot_be_stopped_keeps_its_buffer_but_not_the_thread,
+    sigkill_ends_a_block_wait_even_behind_another_signal,
+    a_reused_buffer_does_not_carry_old_data,
     readers_beyond_the_buffer_pool_wait_their_turn,
     a_ram_disk_completes_without_an_interrupt,
     shutdown_unbinds_the_drivers,

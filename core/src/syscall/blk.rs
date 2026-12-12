@@ -9,6 +9,11 @@
 //! completion parks the thread again, and a device that completes by
 //! interrupt reports none until its handler has run.
 //!
+//! The request belongs to the system call that made it. If that call ends
+//! any other way (the thread is killed, or its descriptor is closed under
+//! it and the retry fails), the request is orphaned: `Thread::blk` is
+//! cleared, and the completion only returns its buffer when it arrives.
+//!
 //! As with `O_DIRECT` on Linux, offset and length must be whole logical
 //! blocks. One call moves at most a page, the size of the frame-backed
 //! buffers the virtio driver sets aside for DMA; callers loop, as they must
@@ -71,7 +76,7 @@ impl<H: Hal> Kernel<H> {
     /// them; those nobody waits for any more only give their buffers back.
     fn blk_sort(&mut self, id: BlockId, done: Vec<Completion>) {
         for c in done {
-            if self.blk_orphans.remove(&c.token) {
+            if self.blk_orphans.remove(&c.token).is_some() {
                 self.blk_release(id, c.segs);
                 // room in the device: whoever found it busy tries again
                 self.generation += 1;
@@ -81,8 +86,10 @@ impl<H: Hal> Kernel<H> {
         }
     }
 
-    /// Thread `tid` will not come back for the request it has in flight
-    /// (it was killed): its completion is dropped when it arrives.
+    /// Thread `tid` will not come back for the request it has in flight:
+    /// it was killed, or its system call ended some other way (its file
+    /// descriptor was closed under it, say). The completion is dropped when
+    /// it arrives, and its buffer goes back to the device then.
     pub(crate) fn blk_orphan(&mut self, tid: Pid) {
         let Some(w) = self.threads.get_mut(&tid).and_then(|t| t.blk.take()) else { return };
         match self.blk_done.remove(&w.token) {
@@ -91,8 +98,34 @@ impl<H: Hal> Kernel<H> {
                 self.generation += 1;
             }
             None => {
-                self.blk_orphans.insert(w.token);
+                self.blk_orphans.insert(w.token, (w.dev, w.deadline));
             }
+        }
+    }
+
+    /// Give up on device `id`: a request got no completion within its time
+    /// limit. The device is stopped, so that it no longer touches any
+    /// buffer, and everything in flight fails; requests nobody waits for
+    /// are forgotten.
+    fn blk_give_up(&mut self, id: BlockId) {
+        self.log(&format!("blk{}: no completion in {} s", id.0, BLK_TIMEOUT_NS / 1_000_000_000));
+        let failed = self.blocks.get(id).map(|d| d.abort(&mut self.hal)).unwrap_or_default();
+        self.blk_sort(id, failed);
+        self.blk_orphans.retain(|_, o| o.0 != id);
+        // every waiter looks again and finds its request failed
+        self.generation += 1;
+    }
+
+    /// Collect what device `id` has completed (it reports nothing unless
+    /// its interrupt came), and give the device up if a request nobody
+    /// waits for any more has run out of time: no thread would do that on
+    /// its behalf, and its buffer would be lost to the device for ever.
+    fn blk_collect(&mut self, id: BlockId) {
+        let done = self.blocks.reap(&mut self.hal, id);
+        self.blk_sort(id, done);
+        let now = self.hal.now_ns();
+        if self.blk_orphans.values().any(|&(dev, deadline)| dev == id && now >= deadline) {
+            self.blk_give_up(id);
         }
     }
 
@@ -107,10 +140,21 @@ impl<H: Hal> Kernel<H> {
         let wait = match waiting {
             Some(w) => w,
             None => {
-                let Some(mut req) = start(self)? else { return Ok(None) };
+                // first what has completed: a finished request nobody
+                // waits for may hold the buffer this one needs
+                self.blk_collect(id);
+                let deadline = self.hal.now_ns().saturating_add(BLK_TIMEOUT_NS);
+                let mut req = match start(self) {
+                    Ok(Some(req)) => req,
+                    Ok(None) => return Ok(None),
+                    // no buffer free: again after a completion, and at the
+                    // latest when a request in flight has run out of time
+                    Err(SysErr::Block(..)) => return self.block(Some(deadline)),
+                    Err(e) => return Err(e),
+                };
                 req.token = self.blk_next;
                 self.blk_next += 1;
-                let w = BlkWait { dev: id, token: req.token, deadline: self.hal.now_ns().saturating_add(BLK_TIMEOUT_NS) };
+                let w = BlkWait { dev: id, token: req.token, deadline };
                 match self.blocks.submit(&mut self.hal, id, req) {
                     Submit::Queued => {}
                     // The device holds all it can: again after a completion.
@@ -120,7 +164,7 @@ impl<H: Hal> Kernel<H> {
                     // taken.)
                     Submit::Busy(req) => {
                         self.blk_release(id, req.segs);
-                        return self.block(None);
+                        return self.block(Some(deadline));
                     }
                     Submit::Rejected(c) => {
                         self.blk_release(id, c.segs);
@@ -133,14 +177,17 @@ impl<H: Hal> Kernel<H> {
                 w
             }
         };
-        let done = self.blocks.reap(&mut self.hal, wait.dev);
-        self.blk_sort(wait.dev, done);
+        self.blk_pass = true;
+        self.blk_collect(wait.dev);
         if !self.blk_done.contains_key(&wait.token) && self.hal.now_ns() >= wait.deadline {
-            self.log(&format!("blk{}: no completion in {} s", wait.dev.0, BLK_TIMEOUT_NS / 1_000_000_000));
-            let failed = self.blocks.get(wait.dev).map(|d| d.abort(&mut self.hal)).unwrap_or_default();
-            self.blk_sort(wait.dev, failed);
-            // even a device that gave nothing back does not keep the thread
-            self.blk_done.entry(wait.token).or_insert(Completion { token: wait.token, status: Status::Io, segs: Vec::new() });
+            self.blk_give_up(wait.dev);
+            // Even a device that gave nothing back (its reset failed, so it
+            // may still use the buffer) does not keep the thread. Should
+            // the completion turn up after all, nobody waits for it.
+            if !self.blk_done.contains_key(&wait.token) {
+                self.blk_orphans.insert(wait.token, (wait.dev, u64::MAX));
+                self.blk_done.insert(wait.token, Completion { token: wait.token, status: Status::Io, segs: Vec::new() });
+            }
         }
         match self.blk_done.remove(&wait.token) {
             Some(c) => {
@@ -162,7 +209,7 @@ impl<H: Hal> Kernel<H> {
             if len == 0 {
                 return Ok(None);
             }
-            match k.blocks.get(id).map_err(errno)?.buffer(len) {
+            match k.blocks.get(id).map_err(errno)?.buffer(&mut k.hal, len) {
                 Some(buf) => Ok(Some(Request::read(pos / SECTOR, len as u64 / SECTOR, vec![buf], 0))),
                 None => k.block(None),
             }
@@ -193,7 +240,7 @@ impl<H: Hal> Kernel<H> {
             if g.read_only {
                 return Err(Errno::EPERM.into());
             }
-            let Some(mut buf) = k.blocks.get(id).map_err(errno)?.buffer(len) else { return k.block(None) };
+            let Some(mut buf) = k.blocks.get(id).map_err(errno)?.buffer(&mut k.hal, len) else { return k.block(None) };
             if let Err(status) = buf.put(&mut k.hal, 0, &data[..len]) {
                 k.blk_release(id, vec![buf]);
                 return Err(errno(status).into());

@@ -211,12 +211,16 @@ impl Chip {
     }
 
     /// Give a line the trigger mode its specifier asked for, in the
-    /// edge/level control registers. The line stays masked.
+    /// edge/level control registers, and check that the register took it.
+    /// The line stays masked.
     pub fn configure(&mut self, line: Line) -> Result<(), IrqError> {
         if let Some(w) = pic::configure(line.number, line.trigger)? {
             let port = if w.high { ELCR2 } else { ELCR1 };
             let now = inb(port);
             outb(port, if w.level { now | w.bit } else { now & !w.bit });
+            if (inb(port) & w.bit != 0) != w.level {
+                return Err(IrqError::BadTrigger);
+            }
         }
         Ok(())
     }

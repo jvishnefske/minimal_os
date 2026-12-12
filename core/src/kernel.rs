@@ -137,10 +137,13 @@ pub struct Kernel<H: Hal> {
     pub(crate) console_line: Option<u32>,
     /// completions of block requests whose waiter has not run yet, by token
     pub(crate) blk_done: BTreeMap<u64, block::Completion>,
-    /// tokens of block requests whose waiter is gone
-    pub(crate) blk_orphans: BTreeSet<u64>,
+    /// block requests whose waiter is gone, by token: the device, and when
+    /// the kernel gives up on it
+    pub(crate) blk_orphans: BTreeMap<u64, (block::BlockId, u64)>,
     /// the next block request token
     pub(crate) blk_next: u64,
+    /// the system call being run waited for a block request in this pass
+    pub(crate) blk_pass: bool,
     /// bytes the console interrupt took from the UART, not yet through the
     /// terminal's line discipline
     pub console_rx: irq::Ring,
@@ -194,8 +197,9 @@ impl<H: Hal> Kernel<H> {
             blocks: block::Registry::new(),
             console_line: None,
             blk_done: BTreeMap::new(),
-            blk_orphans: BTreeSet::new(),
+            blk_orphans: BTreeMap::new(),
             blk_next: 0,
+            blk_pass: false,
             console_rx: irq::Ring::default(),
             generation: 0,
             shutdown: None,
@@ -278,6 +282,8 @@ impl<H: Hal> Kernel<H> {
         let mut env = Env { io: &mut self.hal, frames: &mut self.frames, irqs: &mut self.irqs, subsys: &mut self.blocks };
         self.devices.unbind_all(&mut env);
         let returned = self.frames.free_frames().saturating_sub(before);
+        // whoever waited for one of these devices finds it gone
+        self.generation += 1;
         self.log(&format!("devices: all unbound, {} DMA frames not returned", held.saturating_sub(returned)));
     }
 
@@ -764,8 +770,8 @@ impl<H: Hal> Kernel<H> {
             let expired = t.deadline.is_some_and(|d| now >= d);
             let (seen, in_block_io) = (t.seen_gen, t.blk.is_some());
             // a wait for a block device ends with the request, as on Linux;
-            // only SIGKILL cuts it short
-            let signal = self.peek_signal(tid).filter(|&s| !in_block_io || s == abi::SIGKILL);
+            // only SIGKILL cuts it short (whatever else is pending with it)
+            let signal = if in_block_io { self.kill_pending(tid) } else { self.peek_signal(tid) };
             match block {
                 Block::Sleep if expired => self.complete(tid, 0),
                 Block::Futex(s, a) if expired => {
@@ -879,6 +885,7 @@ impl<H: Hal> Kernel<H> {
         let Some(t) = self.threads.get(&tid) else { return };
         let (nr, args) = (t.frame.syscall_nr(), t.frame.syscall_args());
         self.fs.now = Timespec::from_ns(self.realtime_ns());
+        self.blk_pass = false;
         let r = self.syscall(tid, nr, args);
         if self.trace {
             let name = crate::nr::Sys::from_nr(self.arch, nr).map_or("?", |s| s.name());
@@ -891,6 +898,15 @@ impl<H: Hal> Kernel<H> {
             if !matches!(r, Err(SysErr::Block(..))) {
                 self.log(&format!("{tid}: {name}({:#x}, {:#x}, {:#x}, {:#x}) = {res}", args[0], args[1], args[2], args[3]));
             }
+        }
+        // A block request belongs to the call that made it, for as long
+        // as each pass of the call comes back to wait for it. A pass that
+        // ended, or parked for something else (the descriptor was closed
+        // or replaced under the call, its buffer unmapped), leaves the
+        // request to nobody: the thread's next call must not mistake it
+        // for its own.
+        if !(self.blk_pass && matches!(r, Err(SysErr::Block(..)))) {
+            self.blk_orphan(tid);
         }
         match r {
             Ok(v) => self.finish(tid, v),
@@ -971,6 +987,14 @@ impl<H: Hal> Kernel<H> {
             }
             return Some(sig);
         }
+    }
+
+    /// `SIGKILL` if it is pending for thread `tid` and will be acted on
+    /// (init has no handler for it and is never sent it).
+    fn kill_pending(&self, tid: Pid) -> Option<i32> {
+        let t = self.threads.get(&tid)?;
+        let p = self.procs.get(&t.pid)?;
+        ((t.pending | p.pending) & sigbit(abi::SIGKILL) != 0 && p.pid != 1).then_some(abi::SIGKILL)
     }
 
     fn clear_signal(&mut self, tid: Pid, sig: i32) -> SigInfo {

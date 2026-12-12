@@ -403,11 +403,14 @@ impl<H: DevIo> BlockDev<H> {
         self.map(raw)
     }
 
-    /// A data buffer of `len` bytes, at most a page, for a request to this
-    /// device: a frame of the device's DMA memory where it needs one
-    /// (BL-20), heap memory otherwise. `None` when `len` is too large or
-    /// every frame is in use (one comes back with a completion).
-    pub fn buffer(&mut self, len: usize) -> Option<Buffer> {
+    /// A zeroed data buffer of `len` bytes, at most a page, for a request
+    /// to this device: a frame of the device's DMA memory where it needs
+    /// one (BL-20), heap memory otherwise. `None` when `len` is too large
+    /// or every frame is in use (one comes back with a completion). A frame
+    /// is cleared each time it is handed out: what an earlier request left
+    /// in it must not reach the next caller, should the device claim to
+    /// have written data it did not write.
+    pub fn buffer(&mut self, io: &mut H, len: usize) -> Option<Buffer> {
         if len as u64 > PAGE {
             return None;
         }
@@ -415,7 +418,7 @@ impl<H: DevIo> BlockDev<H> {
             return Some(Buffer::Heap(alloc::vec![0; len]));
         }
         let mut frame = self.backend.alloc_buffer()?;
-        match frame.set_len(len) {
+        match frame.set_len(len).and_then(|()| frame.zero(io)) {
             Ok(()) => Some(Buffer::Dma(frame)),
             Err(_) => {
                 self.backend.free_buffer(frame);

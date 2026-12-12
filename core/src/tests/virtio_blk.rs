@@ -50,6 +50,8 @@ pub(super) struct DiskState {
     pub(super) flushes: usize,
     pub(super) force_status: Option<u8>,
     pub(super) short: bool,
+    /// claim to have written read data without writing it
+    pub(super) lie: bool,
 }
 
 /// The standard's block request handling, for the simulator.
@@ -81,7 +83,9 @@ impl SimBackend for Disk {
                         break;
                     }
                     if kind == T_IN {
-                        mem.write(s.addr, &d.data[at..at + n]);
+                        if !d.lie {
+                            mem.write(s.addr, &d.data[at..at + n]);
+                        }
                         written += s.len;
                     } else {
                         let mut tmp = vec![0u8; n];
@@ -171,7 +175,7 @@ impl World {
     }
     fn dma(&mut self, len: usize) -> Buffer {
         let id = self.blk();
-        let b = self.sub.blk.get(id).unwrap().buffer(len).unwrap();
+        let b = self.sub.blk.get(id).unwrap().buffer(&mut self.io, len).unwrap();
         assert!(matches!(b, Buffer::Dma(_)), "a device that does DMA hands out frames");
         b
     }
@@ -379,17 +383,17 @@ fn buffers_come_from_the_pool_and_go_back() {
     let mut w = World::new(64, 0, 0, 64);
     let id = w.blk();
     let dev = w.sub.blk.get(id).unwrap();
-    assert!(dev.buffer(PAGE as usize + 1).is_none(), "at most a page");
+    assert!(dev.buffer(&mut w.io, PAGE as usize + 1).is_none(), "at most a page");
     let mut held = Vec::new();
-    while let Some(b) = dev.buffer(512) {
+    while let Some(b) = dev.buffer(&mut w.io, 512) {
         assert_eq!(b.len(), 512);
         held.push(b);
     }
     assert_eq!(held.len(), POOL);
     // a buffer given back can be handed out again, at any size
     dev.release(held.pop().unwrap());
-    assert_eq!(dev.buffer(PAGE as usize).map(|b| b.len()), Some(PAGE as usize));
-    assert!(dev.buffer(512).is_none());
+    assert_eq!(dev.buffer(&mut w.io, PAGE as usize).map(|b| b.len()), Some(PAGE as usize));
+    assert!(dev.buffer(&mut w.io, 512).is_none());
 }
 
 #[test]
