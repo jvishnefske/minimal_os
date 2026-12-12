@@ -1,0 +1,155 @@
+# Spec 03: block layer
+
+## Purpose
+
+Give minimal_os a uniform way to read and write fixed-size blocks on storage
+devices, so that a future on-disk filesystem, swap, or a disk-backed root can
+be written once against one interface. The first devices are two in-memory
+test devices and a virtio block driver (on spec 02).
+
+## Sources of truth
+
+- **OASIS VIRTIO 1.2**, the block device chapter: device type, feature bits,
+  configuration layout, request format, request types and status values.
+  Everything about the virtio block wire format comes from there.
+- This spec for everything else. No other operating system's block layer is
+  a source.
+
+## Scope
+
+In scope: the block device interface, request validation, a bounded request
+queue with completion, a null device, a RAM disk, a virtio block driver, a
+registry of block devices, and a synchronous helper for callers that want to
+wait.
+
+Not in scope for the first version: user-visible device files and their
+ioctls, partition tables, a buffer or page cache, I/O scheduling or request
+merging, discard and write-zeroes, multiple queues per device, and
+interrupt-driven completion. The interfaces must allow each of them later.
+
+## Units and geometry
+
+- BL-1: The addressing unit is the **sector**, 512 bytes, as in the virtio
+  standard. Offsets and lengths in requests are in sectors.
+- BL-2: Each device reports: its capacity in sectors; its logical block size
+  in bytes (a power of two, at least 512, at most 4096 in the first version);
+  whether it is read-only; and whether it has a volatile write cache (writes
+  may not be durable until a flush).
+- BL-3: A request's start and length must both be multiples of the logical
+  block size (expressed in sectors), the length must be non-zero for reads
+  and writes, and the range must lie entirely within the capacity, checked
+  without integer overflow.
+
+## Requests
+
+- BL-4: A request has an operation (read, write or flush), a start sector, a
+  length, data buffers, and a token chosen by the submitter. For read and
+  write, the buffers are a list of segments, each a whole number of logical
+  blocks, whose lengths add up to the request length. Flush carries no range
+  and no buffers.
+- BL-5: Validation (BL-3, buffer sizes, writes to a read-only device) happens
+  at submission, before the device sees anything. A rejected request returns
+  its buffers to the caller with an error; it is never queued.
+- BL-6: Each request ends in exactly one completion, carrying the token, the
+  buffers (for a read, now filled), and a status: success; I/O error;
+  unsupported operation; out of range; read-only; device gone. Completion
+  hands the buffers back by ownership, as in spec 02 (VM-16).
+- BL-7: Requests may complete in any order. A caller that needs ordering
+  waits for one completion before submitting the next.
+- BL-8: **Flush semantics.** When a flush completes successfully, every write
+  that had completed successfully before the flush was submitted is durable.
+  Writes submitted after the flush, or still in flight when it was
+  submitted, are not covered. On a device without a volatile write cache,
+  flush completes successfully at once without reaching the device.
+- BL-9: A write that completes with an error leaves the contents of its range
+  unspecified; a read that completes with an error leaves the buffer contents
+  unspecified.
+
+## Queue and back-pressure
+
+- BL-10: Each device has a bounded number of requests in flight, set by the
+  driver (for virtio, derived from the queue size and the descriptors each
+  request needs). Submitting beyond it returns a "busy" result that gives the
+  request back unchanged; it is not an error and does not block.
+- BL-11: The device offers a poll operation that collects any completions
+  that are ready and returns them. With interrupts (later), the same
+  completions are collected from the interrupt path instead.
+- BL-12: A synchronous helper submits one request, polls until its completion
+  arrives or a timeout from the HAL clock expires, and returns the result.
+  Completions for other tokens collected while waiting are kept for their
+  submitters, not dropped.
+
+## Registry
+
+- BL-13: Drivers register each block device they create with a registry when
+  bound and unregister it when unbinding begins, before the driver releases
+  resources (spec 01, DM-21). Registration assigns a stable index and a name
+  made of a fixed prefix and that index (for example "blk0"); names are
+  never reused while the kernel runs.
+- BL-14: A caller holding a reference to a registered device whose driver
+  has unbound gets "device gone" from every operation (spec 01, DM-20), and
+  any of its requests still in flight complete with "device gone".
+
+## Test devices
+
+- BL-15: **Null device.** Capacity and logical block size are chosen at
+  creation. Reads return zeros, writes are accepted and discarded, flush
+  succeeds. For tests it can be configured to complete requests only after a
+  given number of polls, and to fail a chosen request (by sequence number or
+  by sector range) with a given status, so callers' error paths can be
+  tested.
+- BL-16: **RAM disk.** Capacity and logical block size chosen at creation;
+  storage is allocated from the kernel heap up front, zeroed. Reads return
+  what was last written; no volatile cache, so flush is immediate. It must be
+  usable from host tests and, in the kernel, as a scratch device.
+
+## Virtio block driver
+
+- BL-17: A virtio-bus driver (spec 02) binds to the block device type. It
+  negotiates only these optional features when offered: read-only, block
+  size, and flush (each defined in the standard). It reads capacity and, if
+  negotiated, the block size from configuration space. If flush is not
+  negotiated the device has no volatile cache from the block layer's point
+  of view.
+- BL-18: Each block request becomes one virtqueue chain in the standard's
+  format: a device-readable header (request type and starting sector),
+  then the data segments (device-readable for writes, device-writable for
+  reads, absent for flush), then a device-writable status byte. The header
+  and status live in a per-request slot of DMA memory owned by the driver.
+- BL-19: The device's status byte maps to block statuses: success to
+  success, "unsupported" to unsupported operation, anything else (including
+  a value the standard does not define) to I/O error. A completion whose
+  written-bytes count is shorter than the status byte position is an I/O
+  error.
+- BL-20: Data buffers handed to the device must be physical frames the
+  device can reach, so the block layer's buffer type for virtio requests is
+  frame-backed DMA memory (spec 01, DM-17). Callers with ordinary heap
+  buffers go through the synchronous helper, which copies through a
+  frame-backed bounce buffer.
+- BL-21: The driver's in-flight limit is the number of chains that fit in
+  the queue, given that each request uses at least three descriptors.
+
+## Testing
+
+- Host tests: validation (alignment, zero length, overflow at the end of the
+  device, read-only writes, segment sums); completion exactly once per
+  request; out-of-order completion with the null device; busy when full and
+  the request returned unchanged; synchronous helper keeping other
+  completions; flush ordering rules on a model device that records
+  durability; RAM disk equivalence against a simple model over a long
+  random sequence of reads, writes and flushes (property test); registry
+  names never reused; "device gone" after unbind, including in-flight
+  requests.
+- Host tests of the virtio block driver against the simulated device from
+  spec 02 extended with the standard's block request handling: header and
+  status layout, read and write data paths, flush only when negotiated,
+  status mapping, short-completion handling, bounce buffering.
+- A QEMU test on aarch64 `virt` with a small disk image attached as a virtio
+  block device: read a known pattern written into the image by the test
+  script, write a block, flush, read it back.
+
+## Acceptance
+
+All BL requirements have a test or a stated reason they are checked by
+review only; `just check`, `just test` and `just coverage` pass; existing
+QEMU tests still pass on both architectures.
