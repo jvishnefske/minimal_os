@@ -99,7 +99,12 @@ pub struct Tty {
     /// positions in `ready` (counted from its front) after which a read
     /// stops: line ends and EOF marks
     breaks: VecDeque<usize>,
-    /// foreground process group
+    /// Foreground process group, which the terminal's signals go to. 0:
+    /// none, until a process makes the terminal its controlling terminal
+    /// (`TIOCSCTTY`) or names a group (`TIOCSPGRP`). As on Linux, the
+    /// console is nobody's controlling terminal at boot: Ctrl-C must not
+    /// reach an init that never asked for it (to init, SIGINT means
+    /// "reboot").
     pub pgrp: i32,
     /// window size: rows, columns
     pub winsize: (u16, u16),
@@ -107,7 +112,7 @@ pub struct Tty {
 
 impl Default for Tty {
     fn default() -> Self {
-        Tty { termios: Termios::default(), edit: Vec::new(), ready: VecDeque::new(), breaks: VecDeque::new(), pgrp: 1, winsize: (24, 80) }
+        Tty { termios: Termios::default(), edit: Vec::new(), ready: VecDeque::new(), breaks: VecDeque::new(), pgrp: 0, winsize: (24, 80) }
     }
 }
 

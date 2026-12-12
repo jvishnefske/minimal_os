@@ -216,10 +216,11 @@ pub enum Sys {
     Mincore,
     Capget,
     Getcpu,
+    ClockSettime,
 }
 
 /// `(name, x86_64 number, aarch64 number)`; `-1` where the architecture lacks the call.
-pub const TABLE: [(Sys, &str, i32, i32); 206] = [
+pub const TABLE: [(Sys, &str, i32, i32); 207] = [
     (Sys::Read, "read", 0, 63),
     (Sys::Write, "write", 1, 64),
     (Sys::Open, "open", 2, -1),
@@ -426,6 +427,7 @@ pub const TABLE: [(Sys, &str, i32, i32); 206] = [
     (Sys::Mincore, "mincore", 27, 232),
     (Sys::Capget, "capget", 125, 90),
     (Sys::Getcpu, "getcpu", 309, 168),
+    (Sys::ClockSettime, "clock_settime", 227, 112),
 ];
 
 impl Sys {

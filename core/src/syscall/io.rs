@@ -500,10 +500,21 @@ impl<H: Hal> Kernel<H> {
                 let mut u = abi::Unpacker(&b);
                 self.tty.winsize = (u.u16(), u.u16());
             }
+            // nobody's controlling terminal yet: what Linux answers a caller
+            // whose controlling terminal this is not
+            abi::TIOCGPGRP if self.tty.pgrp == 0 => return Err(Errno::ENOTTY.into()),
             abi::TIOCGPGRP => self.uwrite(tid, arg, &self.tty.pgrp.to_le_bytes())?,
             abi::TIOCSPGRP => self.tty.pgrp = self.uread_u32(tid, arg)? as i32,
-            // There is one terminal and it is everyone's controlling terminal.
-            abi::TIOCSCTTY => {}
+            // A session leader takes the terminal: its group becomes the
+            // foreground group. Sessions are not tracked beyond that; the
+            // one terminal serves whoever claimed it last.
+            abi::TIOCSCTTY => {
+                let p = self.proc_of(tid)?;
+                if p.sid != p.pid {
+                    return Err(Errno::EPERM.into());
+                }
+                self.tty.pgrp = p.pgid;
+            }
             abi::FIONREAD => self.uwrite(tid, arg, &(self.tty.pending() as u32).to_le_bytes())?,
             _ => return Err(self.unsupported("tty ioctl", 0x2000 + req, Errno::ENOTTY)),
         }

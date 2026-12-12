@@ -4,14 +4,14 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::abi::{self, Packer, S_IFCHR, S_IFIFO, S_IFMT, S_IFREG, S_IFSOCK, Stat, Timespec};
+use crate::abi::{self, Packer, S_IFCHR, S_IFIFO, S_IFLNK, S_IFMT, S_IFREG, S_IFSOCK, Stat, Timespec};
 use crate::errno::{Errno, KResult};
 use crate::fs::{Ctx, Dev, Ino, Kind, ProcNode};
 use crate::hal::Hal;
-use crate::kernel::{Kernel, SysErr, SysResult};
+use crate::kernel::{Kernel, Mount, SysErr, SysResult};
 use crate::mm::PAGE;
 use crate::pipe::Pipe;
-use crate::task::{FileKind, Pid, ProcState, State};
+use crate::task::{FileKind, Pid, ProcState, Process, State};
 
 const UTIME_NOW: i64 = 0x3fff_ffff;
 const UTIME_OMIT: i64 = 0x3fff_fffe;
@@ -68,6 +68,25 @@ impl<H: Hal> Kernel<H> {
         out
     }
 
+    /// The command name of process `p` (`Name:` in `/proc/self/status`): the
+    /// name of its first thread, which is the name the program was run by
+    /// until `PR_SET_NAME` changes it.
+    fn comm(&self, p: &Process) -> String {
+        let leader = self.threads.get(&p.pid).or_else(|| p.threads.first().and_then(|t| self.threads.get(t)));
+        String::from_utf8_lossy(leader.map_or(&[][..], |t| &t.name)).into_owned()
+    }
+
+    /// The mount table: the root, `/proc` and `/dev`, which are there from
+    /// boot, then what `mount` added. Each entry is the mount point, the
+    /// filesystem type and the source.
+    fn mount_table(&self) -> Vec<[Vec<u8>; 3]> {
+        let boot = [[&b"/"[..], b"tmpfs", b"rootfs"], [b"/proc", b"proc", b"proc"], [b"/dev", b"devtmpfs", b"devtmpfs"]];
+        let mut table: Vec<[Vec<u8>; 3]> = boot.iter().map(|e| e.map(<[u8]>::to_vec)).collect();
+        // a mount point cannot be removed, so each has a path
+        table.extend(self.mounts.iter().filter_map(|m| Some([self.fs.dir_path(m.dir).ok()?, m.fstype.clone(), m.source.clone()])));
+        table
+    }
+
     /// The contents of a `/proc` file for the calling process.
     fn proc_snapshot(&mut self, tid: Pid, node: ProcNode) -> KResult<Vec<u8>> {
         let p = self.proc_of(tid)?;
@@ -83,7 +102,7 @@ impl<H: Hal> Kernel<H> {
             }
             ProcNode::Auxv => return Ok(p.auxv.clone()),
             ProcNode::Status => {
-                let name = String::from_utf8_lossy(p.exe.rsplit(|&b| b == b'/').next().unwrap_or(b"")).into_owned();
+                let name = self.comm(p);
                 format!(
                     "Name:\t{name}\nState:\tR (running)\nTgid:\t{}\nPid:\t{}\nPPid:\t{}\nUid:\t{u}\t{u}\t{u}\t{u}\nGid:\t{g}\t{g}\t{g}\t{g}\nThreads:\t{}\n",
                     p.pid,
@@ -95,10 +114,23 @@ impl<H: Hal> Kernel<H> {
                 )
             }
             ProcNode::Stat => {
-                let name = String::from_utf8_lossy(p.exe.rsplit(|&b| b == b'/').next().unwrap_or(b"")).into_owned();
+                let name = self.comm(p);
                 format!("{} ({name}) R {} {} {} 0 0 0 0 0 0 0 0 0 0 0 20 0 {} 0 0 0 0\n", p.pid, p.ppid, p.pgid, p.sid, p.threads.len())
             }
-            ProcNode::Mounts => String::from("rootfs / tmpfs rw 0 0\nproc /proc proc rw 0 0\ndevtmpfs /dev devtmpfs rw 0 0\n"),
+            ProcNode::Mounts | ProcNode::Mountinfo => {
+                let mut text = String::new();
+                for (i, [dir, fstype, source]) in self.mount_table().iter().enumerate() {
+                    let (dir, fstype, source) = (String::from_utf8_lossy(dir), String::from_utf8_lossy(fstype), String::from_utf8_lossy(source));
+                    if node == ProcNode::Mounts {
+                        text.push_str(&format!("{source} {dir} {fstype} rw 0 0\n"));
+                    } else {
+                        // mount id, parent id, device (the one `stat` reports for every
+                        // file), root, mount point, options, "-", type, source, super options
+                        text.push_str(&format!("{} {} 0:1 / {dir} rw - {fstype} {source} rw\n", i + 1, i.min(1)));
+                    }
+                }
+                text
+            }
             ProcNode::Meminfo => {
                 let (total, free) = (self.frames.total_frames() * 4, self.frames.free_frames() * 4);
                 format!(
@@ -253,8 +285,27 @@ impl<H: Hal> Kernel<H> {
             }
             return self.stat_ofd(self.ofd_of(tid, dirfd)?);
         }
+        if flags & abi::AT_SYMLINK_NOFOLLOW != 0
+            && let Some((link, _)) = self.fd_link(tid, dirfd, &path)
+        {
+            return Ok(link);
+        }
         let ino = self.resolve_at(tid, dirfd, &path, flags & abi::AT_SYMLINK_NOFOLLOW == 0)?;
         self.fs.stat(ino)
+    }
+
+    /// If `path` names an entry of `/proc/self/fd`: what that entry is when
+    /// it is not followed (a symlink, as old as its directory), and the path
+    /// of the open file it links to.
+    fn fd_link(&mut self, tid: Pid, dirfd: i32, path: &[u8]) -> Option<(Stat, Vec<u8>)> {
+        let (parent, name, _) = self.parent_at(tid, dirfd, path).ok()?;
+        if !matches!(self.fs.get(parent).ok()?.kind, Kind::Proc(ProcNode::FdDir)) {
+            return None;
+        }
+        let fd: i32 = core::str::from_utf8(&name).ok()?.parse().ok()?;
+        let target = self.ofd_path(self.ofd_of(tid, fd).ok()?)?;
+        let dir = self.fs.stat(parent).ok()?;
+        Some((Stat { ino: 0x2000 + fd as u64, mode: S_IFLNK | 0o700, nlink: 1, rdev: 0, size: target.len() as u64, ..dir }, target))
     }
 
     pub(crate) fn sys_fstat(&mut self, tid: Pid, fd: i32, buf: u64) -> SysResult {
@@ -281,16 +332,8 @@ impl<H: Hal> Kernel<H> {
             return Err(Errno::EINVAL.into());
         }
         // entries of /proc/self/fd are links to the open files' paths
-        let fd_link = self.parent_at(tid, dirfd, &path).ok().and_then(|(parent, name, _)| {
-            let is_fd_dir = matches!(self.fs.get(parent).ok()?.kind, Kind::Proc(ProcNode::FdDir));
-            let fd: i32 = core::str::from_utf8(&name).ok()?.parse().ok()?;
-            if !is_fd_dir {
-                return None;
-            }
-            self.ofd_path(self.ofd_of(tid, fd).ok()?)
-        });
-        let target = match fd_link {
-            Some(t) => t,
+        let target = match self.fd_link(tid, dirfd, &path) {
+            Some((_, t)) => t,
             None => {
                 let ino = self.resolve_at(tid, dirfd, &path, false)?;
                 match &self.fs.get(ino)?.kind {
@@ -405,10 +448,19 @@ impl<H: Hal> Kernel<H> {
         Ok(0)
     }
 
+    /// Whether entry `name` of `dir` has a filesystem mounted on it: such a
+    /// directory stays where it is until it is unmounted.
+    fn is_mount_point(&self, dir: Ino, name: &[u8]) -> bool {
+        self.fs.lookup(dir, name).is_ok_and(|i| self.mounts.iter().any(|m| m.dir == i))
+    }
+
     pub(crate) fn sys_unlinkat(&mut self, tid: Pid, dirfd: i32, path: u64, flags: u32) -> SysResult {
         let path = self.ustr(tid, path)?;
         let (parent, name, trailing) = self.parent_at(tid, dirfd, &path)?;
         if flags & abi::AT_REMOVEDIR != 0 {
+            if self.is_mount_point(parent, &name) {
+                return Err(Errno::EBUSY.into());
+            }
             self.fs.rmdir(parent, &name)?;
         } else {
             if trailing {
@@ -429,6 +481,9 @@ impl<H: Hal> Kernel<H> {
         let (old, new) = (self.ustr(tid, old)?, self.ustr(tid, new)?);
         let (op, on, _) = self.parent_at(tid, olddir, &old)?;
         let (np, nn, _) = self.parent_at(tid, newdir, &new)?;
+        if self.is_mount_point(op, &on) || self.is_mount_point(np, &nn) {
+            return Err(Errno::EBUSY.into());
+        }
         self.fs.rename(op, &on, np, &nn, flags & abi::RENAME_NOREPLACE != 0)?;
         Ok(0)
     }
@@ -635,10 +690,12 @@ impl<H: Hal> Kernel<H> {
     /// so only requests that describe that state can be answered: `proc` on
     /// `/proc` and `devtmpfs` on `/dev` are already mounted (`EBUSY`, which
     /// init programs treat as success), and a `tmpfs` on an empty directory
-    /// is indistinguishable from that directory. Everything else is `ENODEV`.
-    pub(crate) fn sys_mount(&mut self, tid: Pid, target: u64, fstype: u64, flags: u64) -> SysResult {
+    /// is that directory, entered in the mount table until `umount` empties
+    /// it again. Everything else is `ENODEV`.
+    pub(crate) fn sys_mount(&mut self, tid: Pid, source: u64, target: u64, fstype: u64, flags: u64) -> SysResult {
         let target = self.ustr(tid, target)?;
         let fstype = if fstype == 0 { Vec::new() } else { self.ustr(tid, fstype)? };
+        let source = if source == 0 { b"none".to_vec() } else { self.ustr(tid, source)? };
         let ino = self.resolve_at(tid, abi::AT_FDCWD, &target, true)?;
         if !self.fs.get(ino)?.is_dir() {
             return Err(Errno::ENOTDIR.into());
@@ -647,10 +704,13 @@ impl<H: Hal> Kernel<H> {
         match fstype.as_slice() {
             b"proc" if builtin(self, b"/proc") => Err(Errno::EBUSY.into()),
             b"devtmpfs" if builtin(self, b"/dev") => Err(Errno::EBUSY.into()),
+            // an empty directory only (a mount would hide what is in it), and
+            // one mount per directory (Linux would stack a second one)
             b"tmpfs" | b"ramfs" if flags & 0x1020 == 0 => {
-                if self.fs.readdir(ino)?.len() > 2 {
+                if self.fs.readdir(ino)?.len() > 2 || self.mounts.iter().any(|m| m.dir == ino) {
                     Err(Errno::EBUSY.into())
                 } else {
+                    self.mounts.push(Mount { dir: ino, fstype, source });
                     Ok(0)
                 }
             }
@@ -660,6 +720,32 @@ impl<H: Hal> Kernel<H> {
                 Err(self.unsupported(&what, key, Errno::ENODEV))
             }
         }
+    }
+
+    /// `umount2`: take the tmpfs that `mount` put on a directory away again.
+    /// What was created there since is the mounted filesystem's contents and
+    /// goes with it, which leaves the empty directory it was mounted on.
+    pub(crate) fn sys_umount2(&mut self, tid: Pid, target: u64, flags: u64) -> SysResult {
+        const MNT_DETACH: u64 = 2;
+        let target = self.ustr(tid, target)?;
+        let ino = self.resolve_at(tid, abi::AT_FDCWD, &target, true)?;
+        if !self.mounts.iter().any(|m| m.dir == ino) {
+            // the root, /proc and /dev are always in use; anything else is
+            // not a mount point
+            let builtin = [&b"/"[..], b"/proc", b"/dev"].iter().any(|p| self.fs.resolve(&Ctx::kernel(), crate::fs::ROOT, p, true) == Ok(ino));
+            return Err(if builtin { Errno::EBUSY } else { Errno::EINVAL }.into());
+        }
+        let below = self.fs.descendants(ino);
+        // busy: something in it is open, is a working directory or is a mount point itself
+        let held = |i: Ino| self.fs.get(i).is_ok_and(|n| n.opens > 0) || self.procs.values().any(|p| p.state == ProcState::Alive && p.cwd == i);
+        let busy = held(ino) || below.iter().any(|&i| held(i) || self.mounts.iter().any(|m| m.dir == i));
+        // a lazy unmount detaches a busy filesystem; open files keep their inodes
+        if busy && flags & MNT_DETACH == 0 {
+            return Err(Errno::EBUSY.into());
+        }
+        self.mounts.retain(|m| m.dir != ino && !below.contains(&m.dir));
+        self.fs.clear_dir(ino)?;
+        Ok(0)
     }
 
     /// Children of the caller matching a `wait4`-style selector.

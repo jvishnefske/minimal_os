@@ -165,6 +165,20 @@ pub struct Kernel<H: Hal> {
     pub(crate) rng: u64,
     /// advisory `flock` state by inode: holders (open file ids), exclusive
     pub(crate) flocks: BTreeMap<Ino, (Vec<usize>, bool)>,
+    /// what `mount` added to the mount table, oldest first
+    pub(crate) mounts: Vec<Mount>,
+    /// what `clock_settime` moved the wall clock by, in nanoseconds
+    pub(crate) wall_offset: i64,
+}
+
+/// A filesystem that `mount` put on a directory.
+pub(crate) struct Mount {
+    /// the directory it is mounted on
+    pub dir: Ino,
+    /// its type (`tmpfs`)
+    pub fstype: Vec<u8>,
+    /// the source the caller named, which `/proc/mounts` repeats
+    pub source: Vec<u8>,
 }
 
 impl<H: Hal> Kernel<H> {
@@ -212,6 +226,8 @@ impl<H: Hal> Kernel<H> {
             unknown_logged: BTreeSet::new(),
             rng,
             flocks: BTreeMap::new(),
+            mounts: Vec::new(),
+            wall_offset: 0,
         };
         // the tick itself has no work: deadlines are checked by `schedule`
         // and the time slice by `handle_trap`
@@ -296,7 +312,7 @@ impl<H: Hal> Kernel<H> {
 
     /// Wall-clock time.
     pub fn realtime_ns(&self) -> u64 {
-        self.hal.boot_epoch_ns() + self.hal.now_ns()
+        (self.hal.boot_epoch_ns() + self.hal.now_ns()).saturating_add_signed(self.wall_offset)
     }
 
     /// The next pseudo-random word (xorshift64*; not cryptographic).
@@ -434,7 +450,6 @@ impl<H: Hal> Kernel<H> {
             },
         );
         self.threads.insert(pid, Self::new_thread(pid, pid, H::Frame::new_user(0, 0)));
-        self.tty.pgrp = pid;
         self.exec(pid, path, argv, env)?;
         if let Some(t) = self.threads.get_mut(&pid) {
             t.state = State::Ready;
@@ -1303,6 +1318,10 @@ impl<H: Hal> Kernel<H> {
     /// the process is unchanged.
     pub fn exec(&mut self, tid: Pid, path: &[u8], mut argv: Vec<Vec<u8>>, env: Vec<Vec<u8>>) -> KResult<()> {
         let (blob, abs, prefix) = self.load_executable(tid, path)?;
+        // What /proc/self/exe will name: the file, as on Linux. The name the
+        // program was run by may be a symlink, or /proc/self/exe itself
+        // (which, recorded, would make the link point at itself).
+        let file = self.ctx_resolve(tid, fs::ROOT, &abs, true).ok().and_then(|i| self.fs.path_of(i)).unwrap_or_else(|| abs.clone());
         if !prefix.is_empty() {
             // script: interpreter [arg] script-path original-args...
             let rest: Vec<Vec<u8>> = argv.drain(..).skip(1).collect();
@@ -1408,7 +1427,7 @@ impl<H: Hal> Kernel<H> {
         let p = self.procs.get_mut(&pid).ok_or(Errno::ESRCH)?;
         let old_space = core::mem::replace(&mut p.space, new_space);
         p.threads = vec![tid];
-        p.exe = abs;
+        p.exe = file;
         p.cmdline = argv;
         p.auxv = auxv;
         p.vfork_done = true;
@@ -1419,7 +1438,8 @@ impl<H: Hal> Kernel<H> {
             }
         }
         let files = p.files;
-        let name = p.exe.rsplit(|&b| b == b'/').next().unwrap_or(b"").iter().copied().take(15).collect();
+        // the thread name comes from the name it was run by
+        let name = abs.rsplit(|&b| b == b'/').next().unwrap_or(b"").iter().copied().take(15).collect();
         if let Some(old) = self.spaces.release(old_space) {
             let mut mm = Mm { mem: &mut self.hal, frames: &mut self.frames };
             old.destroy(&mut mm);

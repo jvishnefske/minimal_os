@@ -27,6 +27,7 @@ mod net;
 mod platform;
 mod procs;
 mod signals;
+mod userland;
 mod virtio;
 mod virtio_blk;
 pub(crate) mod virtsim;

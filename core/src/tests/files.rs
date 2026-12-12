@@ -447,11 +447,13 @@ fn the_console_is_a_terminal<F: TestFrame>() {
     assert_eq!(sim.sys(1, Sys::Ioctl, &[0, abi::TCSETS, new]), 0);
     sim.type_keys(b"x");
     assert_eq!(sim.read(1, 0, 8).unwrap(), b"x");
-    // window size, foreground process group, and things that are not terminals
+    // window size, foreground process group (init's once it has made the
+    // console its controlling terminal), and things that are not terminals
     let ws = sim.alloc(1, 8);
     assert_eq!(sim.sys(1, Sys::Ioctl, &[1, abi::TIOCGWINSZ, ws]), 0);
     assert_eq!(sim.get(1, ws, 4), [24, 0, 80, 0]);
     let pg = sim.alloc(1, 4);
+    assert_eq!(sim.sys(1, Sys::Ioctl, &[1, abi::TIOCSCTTY, 0]), 0);
     assert_eq!(sim.sys(1, Sys::Ioctl, &[1, abi::TIOCGPGRP, pg]), 0);
     assert_eq!(sim.u32_at(1, pg), 1);
     let file = sim.open(1, "/etc/motd", 0, 0) as u64;
@@ -510,7 +512,7 @@ fn device_and_proc_files<F: TestFrame>() {
     assert_eq!(sim.sys(1, Sys::Readlinkat, &[AT, gn, buf, 64]), 19);
     assert_eq!(sim.get(1, buf, 19), b"/tmp/gone (deleted)");
     // mounts: /proc and /dev are there from boot (EBUSY, which init
-    // programs ignore), a tmpfs "mounts" on an empty directory, anything
+    // programs ignore), a tmpfs mounts on an empty directory, anything
     // else is ENODEV
     let src = sim.s(1, "none");
     let empty = sim.s(1, "/run");
@@ -527,7 +529,8 @@ fn device_and_proc_files<F: TestFrame>() {
         let (k, t) = (sim.s(1, kind), sim.s(1, target));
         assert_eq!(sim.sys(1, Sys::Mount, &[src, t, k, 0, 0]), want, "{kind} on {target}");
     }
-    assert_eq!(sim.sys(1, Sys::Umount2, &[empty, 0]), err(Errno::EINVAL), "nothing is a mount point");
+    assert_eq!(sim.sys(1, Sys::Umount2, &[empty, 0]), 0);
+    assert_eq!(sim.sys(1, Sys::Umount2, &[empty, 0]), err(Errno::EINVAL), "no longer a mount point");
     assert_eq!(sim.sys(1, Sys::Sync, &[]), 0);
     assert!(sim.console().contains("unsupported: mount of type \"sysfs\""));
 }

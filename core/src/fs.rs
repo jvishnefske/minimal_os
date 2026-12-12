@@ -77,6 +77,8 @@ pub enum ProcNode {
     Stat,
     /// `/proc/self/mounts`
     Mounts,
+    /// `/proc/self/mountinfo`
+    Mountinfo,
     /// `/proc/self/fd` (a directory of symlinks to open files)
     FdDir,
     /// `/proc/meminfo`
@@ -273,7 +275,14 @@ impl Tmpfs {
             let last = after.iter().all(|&b| b == b'/');
             let must_dir = !after.is_empty();
             let is_fd_dir = matches!(self.get(cur)?.kind, Kind::Proc(ProcNode::FdDir));
-            let next = if is_fd_dir { None } else { Some(self.lookup(cur, &comp)?) };
+            let next = if !is_fd_dir {
+                Some(self.lookup(cur, &comp)?)
+            } else if comp == b"." {
+                // the directory itself: what a path relative to it starts with
+                Some(cur)
+            } else {
+                None
+            };
             let target = if !last || follow || must_dir || is_fd_dir { self.link_target(ctx, cur, &comp, next) } else { None };
             if let Some(target) = target {
                 links += 1;
@@ -465,6 +474,44 @@ impl Tmpfs {
             i.nlink = 0;
             if i.opens == 0 {
                 self.inodes.remove(&ino);
+            }
+        }
+        Ok(())
+    }
+
+    /// Every inode below directory `dir` (not `dir` itself).
+    pub fn descendants(&self, dir: Ino) -> Vec<Ino> {
+        let (mut out, mut todo) = (Vec::new(), vec![dir]);
+        while let Some(d) = todo.pop() {
+            // only a directory has entries to add
+            if let Ok((entries, _)) = self.dir(d) {
+                out.extend(entries.values());
+                todo.extend(entries.values());
+            }
+        }
+        out
+    }
+
+    /// Remove everything below directory `dir`, which stays.
+    pub fn clear_dir(&mut self, dir: Ino) -> KResult<()> {
+        let mut path = vec![dir];
+        while let Some(&d) = path.last() {
+            let entries: Vec<(Vec<u8>, Ino)> = self.dir(d)?.0.iter().map(|(n, &i)| (n.clone(), i)).collect();
+            let mut emptied = true;
+            for (name, i) in entries {
+                if !self.get(i)?.is_dir() {
+                    self.unlink(d, &name)?;
+                } else if self.dir(i)?.0.is_empty() {
+                    self.rmdir(d, &name)?;
+                } else {
+                    // empty it first, then come back for it
+                    path.push(i);
+                    emptied = false;
+                    break;
+                }
+            }
+            if emptied {
+                path.pop();
             }
         }
         Ok(())
@@ -740,6 +787,7 @@ impl Tmpfs {
             (b"status", ProcNode::Status),
             (b"stat", ProcNode::Stat),
             (b"mounts", ProcNode::Mounts),
+            (b"mountinfo", ProcNode::Mountinfo),
             (b"fd", ProcNode::FdDir),
         ] {
             let mode = if node == ProcNode::Exe { 0o777 } else { 0o444 };
