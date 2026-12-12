@@ -17,10 +17,16 @@ use crate::nr::Sys;
 use crate::task::{Pid, State};
 use crate::testutil::FakeHal;
 
+mod block;
+mod devmodel;
+pub(crate) mod fakedev;
 mod files;
 mod net;
 mod procs;
 mod signals;
+mod virtio;
+mod virtio_blk;
+pub(crate) mod virtsim;
 
 /// What a test needs to fake traps on an architecture.
 pub trait TestFrame: UserFrame + 'static {
