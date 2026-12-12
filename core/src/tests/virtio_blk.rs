@@ -157,7 +157,7 @@ impl World {
     }
     /// One request from submission to completion: submit, the device's
     /// interrupt, reap.
-    fn sync(&mut self, req: Request) -> Completion {
+    fn run(&mut self, req: Request) -> Completion {
         let id = self.blk();
         match self.sub.blk.submit(&mut self.io, id, req) {
             Submit::Queued => {}
@@ -211,7 +211,7 @@ fn negotiated_block_size_and_read_only() {
     assert_eq!((geo.block_size, geo.read_only, geo.volatile_cache), (4096, true, false));
     assert!(w.io.logged("block size 4096, read-only"));
     let buf = w.dma(4096);
-    let c = w.sync(Request::write(0, 8, vec![buf], 1));
+    let c = w.run(Request::write(0, 8, vec![buf], 1));
     assert_eq!(c.status, Status::ReadOnly);
 
     // a block size the standard's field allows but this version does not
@@ -235,21 +235,21 @@ fn negotiated_block_size_and_read_only() {
 fn header_and_status_layout() {
     let mut w = World::new(64, bit(F_FLUSH), 0, 64);
     let buf = w.dma(1024);
-    let c = w.sync(Request::read(6, 2, vec![buf], 1));
+    let c = w.run(Request::read(6, 2, vec![buf], 1));
     assert_eq!(c.status, Status::Ok);
     w.give_back(c);
     let buf = w.dma(512);
-    let c = w_sync_write(&mut w, 9, buf);
+    let c = write_one(&mut w, 9, buf);
     w.give_back(c);
-    w.sync(Request::flush(3));
+    w.run(Request::flush(3));
     assert_eq!(w.disk.borrow().headers, [(T_IN, 6), (T_OUT, 9), (T_FLUSH, 0)]);
     let sim = w.sim.borrow();
     let shape: Vec<Vec<(u32, bool)>> = sim.chains.iter().map(|c| c.iter().map(|s| (s.len, s.writable)).collect()).collect();
     assert_eq!(shape, [vec![(16, false), (1024, true), (1, true)], vec![(16, false), (512, false), (1, true)], vec![(16, false), (1, true)]]);
 }
 
-fn w_sync_write(w: &mut World, sector: u64, buf: Buffer) -> Completion {
-    let c = w.sync(Request::write(sector, 1, vec![buf], 2));
+fn write_one(w: &mut World, sector: u64, buf: Buffer) -> Completion {
+    let c = w.run(Request::write(sector, 1, vec![buf], 2));
     assert_eq!(c.status, Status::Ok);
     c
 }
@@ -259,7 +259,7 @@ fn read_and_write_data_paths() {
     let mut w = World::new(64, 0, 0, 64);
     let a = w.dma(512);
     let b = w.dma(1024);
-    let c = w.sync(Request::read(3, 3, vec![a, b], 1));
+    let c = w.run(Request::read(3, 3, vec![a, b], 1));
     assert_eq!(c.status, Status::Ok);
     assert_eq!(w.dma_bytes(&c.segs[0]), vec![3; 512]);
     assert_eq!(w.dma_bytes(&c.segs[1]), [vec![4; 512], vec![5; 512]].concat());
@@ -269,7 +269,7 @@ fn read_and_write_data_paths() {
     if let Buffer::Dma(d) = &mut buf {
         d.write(&mut w.io, 0, &[0xc3; 512]).unwrap();
     }
-    let c = w_sync_write(&mut w, 10, buf);
+    let c = write_one(&mut w, 10, buf);
     w.give_back(c);
     assert_eq!(&w.disk.borrow().data[10 * 512..11 * 512], &[0xc3; 512][..]);
     // heap buffers are refused for direct submission (BL-20)
@@ -283,11 +283,11 @@ fn read_and_write_data_paths() {
 #[test]
 fn flush_reaches_the_device_only_when_negotiated() {
     let mut w = World::new(64, bit(F_FLUSH), 0, 64);
-    assert_eq!(w.sync(Request::flush(1)).status, Status::Ok);
+    assert_eq!(w.run(Request::flush(1)).status, Status::Ok);
     assert_eq!(w.disk.borrow().flushes, 1);
 
     let mut w = World::new(64, 0, 0, 64);
-    assert_eq!(w.sync(Request::flush(1)).status, Status::Ok);
+    assert_eq!(w.run(Request::flush(1)).status, Status::Ok);
     assert_eq!(w.disk.borrow().flushes, 0);
     assert!(w.sim.borrow().chains.is_empty());
 }
@@ -297,7 +297,7 @@ fn status_byte_mapping() {
     for (byte, want) in [(S_OK, Status::Ok), (S_IOERR, Status::Io), (S_UNSUPP, Status::Unsupported), (7, Status::Io), (0xff, Status::Io)] {
         let mut w = World::new(64, bit(F_FLUSH), 0, 64);
         w.disk.borrow_mut().force_status = Some(byte);
-        assert_eq!(w.sync(Request::flush(1)).status, want, "status byte {byte}");
+        assert_eq!(w.run(Request::flush(1)).status, want, "status byte {byte}");
         assert_eq!(virtio_blk::map_status(byte), want);
     }
 }
@@ -307,7 +307,7 @@ fn short_completion_is_an_io_error() {
     let mut w = World::new(64, 0, 0, 64);
     w.disk.borrow_mut().short = true;
     let buf = w.dma(512);
-    let c = w.sync(Request::read(0, 1, vec![buf], 1));
+    let c = w.run(Request::read(0, 1, vec![buf], 1));
     assert_eq!(c.status, Status::Io);
     assert_eq!(c.segs.len(), 1, "the buffer still comes back");
 }
@@ -453,7 +453,7 @@ fn queue_too_small_for_a_request() {
     // a request with more segments than the queue holds descriptors
     let mut w = World::new(64, 0, 0, 4);
     let segs: Vec<Buffer> = (0..3).map(|_| w.dma(512)).collect();
-    let c = w.sync(Request::read(0, 3, segs, 1));
+    let c = w.run(Request::read(0, 3, segs, 1));
     assert_eq!(c.status, Status::Invalid);
 }
 
@@ -501,7 +501,7 @@ fn device_errors_fail_outstanding_requests() {
     let mut w = World::new(64, 0, 0, 64);
     w.sim.borrow_mut().status |= status::DEVICE_NEEDS_RESET;
     let a = w.dma(512);
-    let c = w.sync(Request::read(0, 1, vec![a], 1));
+    let c = w.run(Request::read(0, 1, vec![a], 1));
     assert_eq!(c.status, Status::Io);
 }
 
