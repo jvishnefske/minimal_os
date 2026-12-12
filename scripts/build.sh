@@ -31,4 +31,4 @@ else
 fi
 cargo run --quiet --release -p xtask -- initramfs "$out/test.cpio" \
     "/bin/hello=$bin/hello" "/bin/selftest=$bin/selftest" "/bin/mos-run=$bin/mos-run" \
-    "/bin/irqtest=$bin/irqtest" /tmp/
+    "/bin/irqtest=$bin/irqtest" "/bin/blktest=$bin/blktest" /tmp/

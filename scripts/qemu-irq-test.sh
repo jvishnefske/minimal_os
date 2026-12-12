@@ -91,8 +91,10 @@ finish() {
     done
 }
 
-# counter NAME: the count on the line named NAME ("LABEL: COUNT  NAME") in
-# the last /proc/interrupts dump of the log
+# counter NAME: the count on the line named NAME in the last
+# /proc/interrupts dump of the log. A line is "LABEL: COUNT  NAME" (the
+# totals) or "LABEL: COUNT  TRIGGER  NAME" (an interrupt line, TRIGGER being
+# edge or level); the trigger is not part of the name.
 counter() {
     tr -d '\r' <"$log" | awk -v want="$1" '
         /^irqtest: (before|after)$/ { v = ""; next }
@@ -105,6 +107,7 @@ counter() {
             sub(/ .*/, "", n)
             label = rest
             sub(/^[0-9]+ +/, "", label)
+            sub(/^(edge|level) +/, "", label)
             if (n ~ /^[0-9]+$/ && label == want) v = n
         }
         END { print v }'

@@ -32,3 +32,9 @@ name = "irqtest"
 path = "src/bin/irqtest.rs"
 test = false
 bench = false
+
+[[bin]]
+name = "blktest"
+path = "src/bin/blktest.rs"
+test = false
+bench = false

@@ -16,12 +16,17 @@ pub mod nr {
     pub const READ: usize = 0;
     pub const WRITE: usize = 1;
     pub const CLOSE: usize = 3;
+    pub const LSEEK: usize = 8;
     pub const MMAP: usize = 9;
     pub const MPROTECT: usize = 10;
     pub const MUNMAP: usize = 11;
     pub const BRK: usize = 12;
     pub const RT_SIGACTION: usize = 13;
     pub const RT_SIGRETURN: usize = 15;
+    pub const IOCTL: usize = 16;
+    pub const PREAD64: usize = 17;
+    pub const PWRITE64: usize = 18;
+    pub const NANOSLEEP: usize = 35;
     pub const GETPID: usize = 39;
     pub const CLONE: usize = 56;
     pub const EXECVE: usize = 59;
@@ -29,6 +34,7 @@ pub mod nr {
     pub const WAIT4: usize = 61;
     pub const KILL: usize = 62;
     pub const UNAME: usize = 63;
+    pub const FSYNC: usize = 74;
     pub const GETDENTS64: usize = 217;
     pub const FUTEX: usize = 202;
     pub const CLOCK_GETTIME: usize = 228;
@@ -57,6 +63,12 @@ pub mod nr {
     pub const READ: usize = 63;
     pub const WRITE: usize = 64;
     pub const CLOSE: usize = 57;
+    pub const LSEEK: usize = 62;
+    pub const IOCTL: usize = 29;
+    pub const PREAD64: usize = 67;
+    pub const PWRITE64: usize = 68;
+    pub const FSYNC: usize = 82;
+    pub const NANOSLEEP: usize = 101;
     pub const MMAP: usize = 222;
     pub const MPROTECT: usize = 226;
     pub const MUNMAP: usize = 215;
@@ -375,6 +387,62 @@ pub fn set_thread_pointer(block: &mut [usize; 4]) -> isize {
         unsafe { asm!("msr tpidr_el0, {}", in(reg) tp, options(nostack, nomem, preserves_flags)) };
         0
     }
+}
+
+/// Read the file at `path` into `buf` and return the part that was filled:
+/// the whole file if it fits, else its first `buf.len()` bytes. `Err` holds
+/// the errno of a failed open.
+pub fn read_file<'a>(path: &core::ffi::CStr, buf: &'a mut [u8]) -> Result<&'a [u8], isize> {
+    let fd = sys(nr::OPENAT, &[AT_FDCWD, path.as_ptr() as usize, 0, 0]);
+    if fd < 0 {
+        return Err(-fd);
+    }
+    let mut len = 0;
+    while len < buf.len() {
+        let n = sys(nr::READ, &[fd as usize, buf[len..].as_mut_ptr() as usize, buf.len() - len]);
+        if n <= 0 {
+            break;
+        }
+        len += n as usize;
+    }
+    sys(nr::CLOSE, &[fd as usize]);
+    Ok(&buf[..len])
+}
+
+/// The text of `/proc/interrupts`, read into `buf` (see [`read_file`]); pass
+/// it to [`irq_count`]. The test programs give it 2048 bytes, several times
+/// the size of the table.
+pub fn proc_interrupts(buf: &mut [u8]) -> Result<&[u8], isize> {
+    read_file(c"/proc/interrupts", buf)
+}
+
+/// The count and the name of one `/proc/interrupts` row, `None` for a line
+/// that is not a row (the `CPU0` heading). A row is `LABEL: COUNT  NAME`
+/// (the totals, whose names may be several words: `uart bytes received`) or
+/// `LABEL: COUNT  TRIGGER  NAME` (an interrupt line, where TRIGGER is `edge`
+/// or `level`). The trigger is not part of the name: a first word `edge` or
+/// `level` is dropped when more follows it, so that a row is found by the
+/// same name whether or not the kernel prints the trigger column.
+fn irq_row(row: &[u8]) -> Option<(u64, &[u8])> {
+    let colon = row.iter().position(|&b| b == b':')?;
+    let rest = row[colon + 1..].trim_ascii_start();
+    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+    if digits == 0 {
+        return None;
+    }
+    let count = rest[..digits].iter().fold(0u64, |n, &b| n * 10 + (b - b'0') as u64);
+    let name = rest[digits..].trim_ascii();
+    let untriggered = [b"edge".as_slice(), b"level"].iter().find_map(|trigger| name.strip_prefix(*trigger)).filter(|more| more.first() == Some(&b' '));
+    Some((count, untriggered.map_or(name, |more| more.trim_ascii_start())))
+}
+
+/// The count on the row of `/proc/interrupts` whose name is exactly `name`
+/// (`timer`, `uart`, `virtio0`, `spurious`, `uart bytes received`, ...), in
+/// the file's contents `text`. `None` if no row has that name; the last one
+/// if several do. Rows with and without the `edge`/`level` trigger column
+/// are both understood.
+pub fn irq_count(text: &[u8], name: &[u8]) -> Option<u64> {
+    text.rsplit(|&b| b == b'\n').filter_map(irq_row).find(|&(_, row_name)| row_name == name).map(|(count, _)| count)
 }
 
 #[panic_handler]
