@@ -1,25 +1,83 @@
-# minimal-os
+# minimal_os
 
-A bare-metal x86 operating system kernel that boots via GRUB and writes directly to VGA text memory. Demonstrates the minimal viable path from bootloader to kernel execution in C++.
+A small kernel in Rust for x86_64 and aarch64 that runs static Linux
+executables (the Linux syscall ABI) under QEMU. Everything that does not need
+a privileged instruction lives in a portable crate that is tested on the host.
 
-## Quick Start
+## Quick start
+
+Everything runs in the flake's dev shell (Rust 1.95.0, QEMU, just, shellcheck,
+all pinned):
 
 ```bash
-make build
-make iso
-qemu-system-i386 -cdrom kern.iso
+nix develop
+just run x86_64          # boot, run the in-tree selftest, power off
+just run aarch64
+just --list              # every recipe
 ```
 
-## Requirements
+`just run ARCH "init=/bin/hello -- one two"` boots another program from the
+test initramfs; the serial console is the terminal.
 
-- NASM assembler
-- GCC cross-compiler (or native with freestanding flags)
-- GRUB (grub-mkrescue for ISO creation)
-- QEMU (for testing)
+## Layout
 
-## Architecture
+- `core/` (`mos-core`): the portable kernel, in safe Rust: memory management,
+  tmpfs with `/proc` and `/dev`, pipes, loopback sockets, the tty, tasks,
+  signals, futexes, the scheduler, interrupt dispatch and the Linux syscall
+  layer for both architectures. Host unit tests run it on a fake machine.
+- `kernel/` (`mos-kernel`): the machine layer and the only `unsafe`: boot
+  code, trap entry and exit, the UART, the interrupt controller, clocks.
+  x86_64 boots through PVH on QEMU's `pc` machine (8259, 8254, 16550);
+  aarch64 boots as an arm64 Image on QEMU's `virt` machine (GICv2, generic
+  timer, PL011).
+- `user/` (`mos-user`): the test userland on raw syscalls: `hello`,
+  `selftest`, `mos-run` (a test init) and `irqtest`.
+- `xtask/`: packs the test initramfs.
+- `scripts/`: build, QEMU and test drivers behind the `just` recipes.
 
-- `boot.asm` - Multiboot-compliant bootloader entry point
-- `main.cc` - Kernel main with VGA text output
-- `linker.ld` - Memory layout (kernel loaded at 1MB)
-- `image/boot/grub.cfg` - GRUB menu configuration
+`design.md` has the execution model, the interrupt requirements with the
+tests that cover them, and the limitations.
+
+## Interrupts
+
+The kernel runs with interrupts masked. One is taken only while a thread is in
+user mode or while the machine idles, so handlers never nest and never
+interrupt kernel code. The machine layer claims each pending interrupt at the
+controller and the portable core dispatches it by line number: the timer tick
+drives preemption and timeouts, and the console UART's receive interrupt
+moves input into a bounded ring that feeds the tty and wakes whoever is
+blocked in `read`, `poll` or `epoll` on the console. Nothing polls a device.
+Spurious interrupts are counted and not acknowledged; a line without a
+handler is acknowledged, masked, counted and logged once.
+`cat /proc/interrupts` shows the counts per line.
+
+## Testing
+
+```bash
+just gate                # everything below, in order
+just check               # rustfmt, clippy -D warnings (host and both targets), shellcheck
+just test                # host unit tests of mos-core and xtask
+just coverage            # line coverage of the host tests, with a floor
+just qemu-test x86_64    # boot tests under QEMU (TCG)
+just qemu-test aarch64
+```
+
+`just qemu-test ARCH` boots the kernel several times: the in-tree programs
+from the initramfs (`scripts/qemu-test.sh`), then the console receive
+interrupt with input fed from the host (`scripts/qemu-irq-test.sh`).
+
+GitHub Actions runs Format, Lint, Tests and Coverage on every push and pull
+request. It does not run the QEMU boots for now: the repository is private
+and the account has no Actions budget. Until that changes, `just gate` on a
+developer machine is the gate, and a branch is merged only after both
+`qemu-test` runs passed locally. The boot jobs are kept in
+`.github/workflows/qemu.yml` and can be started by hand
+(`gh workflow run qemu.yml --ref BRANCH`).
+
+Two more harnesses need programs from outside the repository:
+`just std-harness ARCH` runs the example programs of `rust-std`, and
+`just mw-test ARCH MW` boots a multicall userland as PID 1.
+
+## License
+
+MIT (as declared in `Cargo.toml`).
