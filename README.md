@@ -110,7 +110,9 @@ parked executor, timeouts and `select`, and 16 tasks on one time driver;
 `just embassy-test` also drives over the serial console.
 
 `just mw-test ARCH MW` boots middleware's multicall `mw` (its init and
-shell, built with rust-std) as PID 1 and drives the shell and its applets.
+shell, built with rust-std) as PID 1 and drives the shell and its applets;
+`just mw-test ARCH MW yes` also has that shell start `embassy-demo`, run its
+checks, and feed its command loop through a pipe and a redirect.
 
 GitHub Actions runs all of the above but `mw-test` on every push and pull
 request (`.github/workflows/ci.yml`); `just gate` is the in-tree part of it

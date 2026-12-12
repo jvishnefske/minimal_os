@@ -3,14 +3,16 @@
 # symlink), let its init start its shell on the serial console, and drive
 # the shell and the embedded coreutils applets with a script.
 #
-#   scripts/mw-test.sh ARCH MW
+#   scripts/mw-test.sh ARCH MW [EMBASSY_DEMO]
 #
 # MW is the static *-unknown-linux-none `mw` executable for ARCH (middleware
-# flake outputs `mw` and `mw-aarch64`). Exits 0 if every expected line
+# flake outputs `mw` and `mw-aarch64`). With EMBASSY_DEMO (apps-ARCH's
+# bin/embassy-demo), the shell also runs embassy-demo's checks and drives its
+# command loop through a pipe and a redirect. Exits 0 if every expected line
 # appeared and the kernel powered off cleanly.
 set -uo pipefail
 
-arch=$1 mw=$2
+arch=$1 mw=$2 embassy=${3:-}
 cd "$(dirname "$0")/.." || exit 2
 out=target/mos/$arch
 mkdir -p "$out"
@@ -20,6 +22,9 @@ applets=(sh mount umount basename cat chmod chown cp cut date df dirname du echo
     sort stat sync tail tee touch tr true uname uniq wc whoami yes)
 entries=("/bin/mw=$mw" "/sbin/init->../bin/mw")
 for a in "${applets[@]}"; do entries+=("/bin/$a->mw"); done
+if [[ -n $embassy ]]; then
+    entries+=("/bin/embassy-demo=$embassy" '/etc/embassy-script:=echo redirected into embassy\nuptime\nquit\n')
+fi
 entries+=('/etc/mw-init.conf:=run=sh\nrespawn=never\n' '/etc/passwd:=root:x:0:0:root:/root:/bin/sh\n' '/etc/group:=root:x:0:\n' /tmp/ /root/)
 cargo run --quiet --release -p xtask -- initramfs "$out/mw.cpio" "${entries[@]}" || exit 2
 
@@ -42,7 +47,20 @@ id
 date +%Y > /tmp/year
 ls /bin | wc -l
 false || echo recovered | tr a-z A-Z
-kill -USR2 1
+'
+# embassy-demo started by mw's shell: its own checks, then its command loop
+# fed through a pipe and from a file
+embassy_script='embassy-demo | tail -n 1 | tr a-z A-Z
+echo echo piped into embassy | embassy-demo shell | tr a-z A-Z
+embassy-demo shell < /etc/embassy-script | tr a-z A-Z
+'
+embassy_expect='EMBASSY-DEMO: ALL OK
+PIPED INTO EMBASSY
+EMBASSY-DEMO SHELL: END OF INPUT
+REDIRECTED INTO EMBASSY
+EMBASSY-DEMO SHELL: BYE'
+[[ -n $embassy ]] && script+=$embassy_script
+script+='kill -USR2 1
 exit
 '
 log=$out/mw.log
@@ -82,6 +100,7 @@ uid=0(root) gid=0(root)
 RECOVERED
 mw init: shutting down (power off)
 [mos] reboot: power off
+${embassy:+$embassy_expect}
 EOF
 [[ $fail == 0 ]] && echo "mw-test $arch: ok"
 exit "$fail"
