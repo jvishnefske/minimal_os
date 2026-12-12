@@ -12,6 +12,7 @@
 //! fails with [`DevError::Gone`] instead of touching hardware or memory
 //! that has been given back.
 
+pub mod arm;
 mod life;
 pub mod model;
 pub mod platform;
