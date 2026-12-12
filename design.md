@@ -56,9 +56,17 @@ fixed in `kernel/src/arch/aarch64/mod.rs`: the kernel reads only memory,
 initrd and boot arguments from the device tree.
 
 The dispatch table maps a line number to a source and keeps a count per
-line. It has two entries today (timer, console) and room for eight; a driver
-layer would register its lines in the same table and enable them through
-`Hal::irq_set_enabled`.
+line. It has two entries today (timer, console) and room for eight.
+
+The driver model (`core/src/dev`, `docs/specs/01-driver-model.md`, DM-18) is
+not connected to it yet. Drivers there complete their work by polling, the
+model is torn down before the first process starts, and
+`DevIo::irq_set_enabled` still answers "no routing" on the real machines. An
+interrupt handle of the model names a line by its device-tree specifier;
+connecting the two means translating that specifier to a line number,
+registering the line in this table with a source that calls the model's
+handler, and implementing `DevIo::irq_set_enabled` with the same controller
+access as `Hal::irq_set_enabled`.
 
 ### Requirements
 
@@ -144,8 +152,10 @@ QEMU tests are the boots of `scripts/qemu-irq-test.sh` and
   writes) have no host test; the QEMU boots cover only the paths a normal
   boot takes.
 - The UART FIFOs are left as the machine set them (off under QEMU), so the
-  console interrupts once per byte. Turning a FIFO on resets it, which would
-  drop input that arrived before the kernel started.
+  console interrupts up to once per byte (in the QEMU test, 28 bytes took 27
+  interrupts on x86_64 and between 6 and 28 on aarch64, where the handler
+  picks up bytes that arrive while it drains). Turning a FIFO on resets it,
+  which would drop input that arrived before the kernel started.
 - Console input that overflows the tty and the ring is dropped, not
   flow-controlled.
 - There is no polling fallback for the console: with `mos.console_irq=off`
