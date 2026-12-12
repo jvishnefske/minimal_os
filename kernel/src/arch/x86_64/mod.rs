@@ -5,18 +5,28 @@
 //! enters `pvh_start` (boot.s) in 32-bit protected mode. No GRUB, no
 //! assembler outside rustc, no disk image.
 //!
+//! Devices are the fixed legacy ones of the PC: this platform hands the
+//! kernel no device tree, and the kernel reads no other firmware table.
+//! Finding more would take ACPI (the MADT for an APIC, the DSDT's AML for
+//! device resources) or enumerating PCI configuration space.
+//!
 //! Interrupts: the two 8259s deliver lines 0 to 15 as vectors 32 to 47.
 //! The kernel runs with them masked (IF clear); one is taken from user mode
 //! (its vector is in the frame) or inside `idle` (trap.s records its line
 //! in `IRQ_PENDING`). Either way it is in service at the 8259 until
-//! `irq_end`; `irq_claim` hands the recorded lines to the portable
-//! dispatcher one by one.
+//! [`Chip::end`]; [`Chip::claim`] hands the recorded lines to the portable
+//! dispatcher one by one. [`Chip`] is the machine's irq domain and
+//! controller: a specifier is the legacy ISA line, edge triggered, and
+//! nothing more until there is an APIC.
 
 use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use mos_core::arch::x86;
-use mos_core::irq::{Lines, Raised, pic};
+use mos_core::dev::platform::DeviceTree;
+use mos_core::hal::IrqSpec;
+use mos_core::irq::domain::Isa;
+use mos_core::irq::{IrqError, Line, Raised, pic};
 use mos_core::pvh;
 
 use crate::{BootInfo, klog};
@@ -37,6 +47,9 @@ const COM1: u16 = 0x3f8;
 /// Command and data (mask) ports of the master and the slave 8259.
 const PIC1: u16 = 0x20;
 const PIC2: u16 = 0xa0;
+/// The edge/level control registers of the two 8259s.
+const ELCR1: u16 = 0x4d0;
+const ELCR2: u16 = 0x4d1;
 /// The vector of 8259 line 0.
 const PIC_VECTOR: u32 = 32;
 /// 8259 lines: the 8254 timer and the first serial port.
@@ -129,7 +142,7 @@ fn cmos(reg: u8) -> u8 {
 }
 
 /// Seconds since the Unix epoch, from the CMOS real-time clock (UTC).
-pub fn rtc_seconds() -> u64 {
+fn rtc_seconds() -> u64 {
     while cmos(0x0a) & 0x80 != 0 {}
     let binary = cmos(0x0b) & 4 != 0;
     let rd = |reg| {
@@ -177,12 +190,7 @@ pub fn barrier(kind: mos_core::hal::Barrier) {
     }
 }
 
-/// The lines of the timer and the console UART.
-pub fn irq_lines() -> Lines {
-    Lines { timer: TIMER_LINE, console: COM1_LINE }
-}
-
-/// Record the interrupt that ended a stay in user mode, for `irq_claim`.
+/// Record the interrupt that ended a stay in user mode, for [`Chip::claim`].
 pub fn irq_from_user(frame: &Frame) {
     let vector = frame.regs[x86::VECTOR] as u32;
     match vector.checked_sub(PIC_VECTOR) {
@@ -191,57 +199,103 @@ pub fn irq_from_user(frame: &Frame) {
     }
 }
 
-/// The next interrupt that was taken and not handled yet. An 8259 line is
-/// reported by its line number, any other vector by the vector number
-/// (which no line has); a line 7 or 15 that is not in service is spurious.
-pub fn irq_claim() -> Option<Raised> {
-    let other = OTHER_VECTOR.swap(0, Ordering::Relaxed);
-    if other != 0 {
-        return Some(Raised::Line(other));
+/// The machine's interrupt controller and irq domain: the pair of 8259s
+/// and the legacy ISA lines. The interrupts of the two built-in sources are
+/// the PC's fixed ones.
+pub struct Chip;
+
+impl Chip {
+    /// The irq domain: a specifier is the ISA line.
+    pub fn resolve(&self, spec: &IrqSpec) -> Result<Line, IrqError> {
+        Isa.translate(spec)
     }
-    let pending = IRQ_PENDING.load(Ordering::Relaxed);
-    if pending == 0 {
-        return None;
+
+    /// Give a line the trigger mode its specifier asked for, in the
+    /// edge/level control registers. The line stays masked.
+    pub fn configure(&mut self, line: Line) -> Result<(), IrqError> {
+        if let Some(w) = pic::configure(line.number, line.trigger)? {
+            let port = if w.high { ELCR2 } else { ELCR1 };
+            let now = inb(port);
+            outb(port, if w.level { now | w.bit } else { now & !w.bit });
+        }
+        Ok(())
     }
-    let line = pending.trailing_zeros();
-    IRQ_PENDING.store(pending & !(1 << line), Ordering::Relaxed);
-    if line == 7 || line == 15 {
-        // OCW3: the next read of each command port gives the in-service register
-        outb(PIC1, 0x0b);
-        outb(PIC2, 0x0b);
-        let isr = (inb(PIC2) as u16) << 8 | inb(PIC1) as u16;
-        if pic::is_spurious(line, isr) {
-            if let Some(cmd) = pic::spurious_eoi(line) {
-                outb(PIC1, cmd);
-            }
-            return Some(Raised::Spurious);
+
+    /// Unmask or mask a line at the 8259s.
+    pub fn set_enabled(&mut self, line: u32, on: bool) {
+        let Some((slave, bit)) = pic::mask_bit(line) else { return };
+        let port = if slave { PIC2 + 1 } else { PIC1 + 1 };
+        let mask = inb(port);
+        outb(port, if on { mask & !bit } else { mask | bit });
+        if slave && on {
+            // a slave line reaches the CPU through the master's cascade line
+            outb(PIC1 + 1, inb(PIC1 + 1) & !(1 << pic::CASCADE));
         }
     }
-    Some(Raised::Line(line))
+
+    /// The next interrupt that was taken and not handled yet. An 8259 line
+    /// is reported by its line number, any other vector by the vector
+    /// number (which no line has); a line 7 or 15 that is not in service is
+    /// spurious.
+    pub fn claim(&mut self) -> Option<Raised> {
+        let other = OTHER_VECTOR.swap(0, Ordering::Relaxed);
+        if other != 0 {
+            return Some(Raised::Line(other));
+        }
+        let pending = IRQ_PENDING.load(Ordering::Relaxed);
+        if pending == 0 {
+            return None;
+        }
+        let line = pending.trailing_zeros();
+        IRQ_PENDING.store(pending & !(1 << line), Ordering::Relaxed);
+        if line == 7 || line == 15 {
+            // OCW3: the next read of each command port gives the in-service register
+            outb(PIC1, 0x0b);
+            outb(PIC2, 0x0b);
+            let isr = (inb(PIC2) as u16) << 8 | inb(PIC1) as u16;
+            if pic::is_spurious(line, isr) {
+                if let Some(cmd) = pic::spurious_eoi(line) {
+                    outb(PIC1, cmd);
+                }
+                return Some(Raised::Spurious);
+            }
+        }
+        Some(Raised::Line(line))
+    }
+
+    /// End of interrupt for a claimed line (nothing for a vector that is
+    /// not an 8259 line: there is no controller to tell).
+    pub fn end(&mut self, line: u32) {
+        let (slave, master) = pic::eoi(line);
+        if let Some(cmd) = slave {
+            outb(PIC2, cmd);
+        }
+        if let Some(cmd) = master {
+            outb(PIC1, cmd);
+        }
+    }
+
+    /// The 8254's interrupt: ISA line 0.
+    pub fn timer_irq(&self) -> IrqSpec {
+        IrqSpec::new(&[TIMER_LINE]).unwrap_or_default()
+    }
+
+    /// The first serial port's interrupt: ISA line 4.
+    pub fn console_irq(&self) -> Option<IrqSpec> {
+        IrqSpec::new(&[COM1_LINE])
+    }
+
+    /// Seconds since the Unix epoch, from the CMOS real-time clock.
+    pub fn rtc_seconds(&self) -> u64 {
+        rtc_seconds()
+    }
 }
 
-/// End of interrupt for a claimed line (nothing for a vector that is not
-/// an 8259 line: there is no controller to tell).
-pub fn irq_end(line: u32) {
-    let (slave, master) = pic::eoi(line);
-    if let Some(cmd) = slave {
-        outb(PIC2, cmd);
-    }
-    if let Some(cmd) = master {
-        outb(PIC1, cmd);
-    }
-}
-
-/// Unmask or mask a line at the 8259s.
-pub fn irq_set_enabled(line: u32, on: bool) {
-    let Some((slave, bit)) = pic::mask_bit(line) else { return };
-    let port = if slave { PIC2 + 1 } else { PIC1 + 1 };
-    let mask = inb(port);
-    outb(port, if on { mask & !bit } else { mask | bit });
-    if slave && on {
-        // a slave line reaches the CPU through the master's cascade line
-        outb(PIC1 + 1, inb(PIC1 + 1) & !(1 << pic::CASCADE));
-    }
+/// The devices are the PC's fixed ones and were set up at entry
+/// (`init_devices`): there is no firmware description to read.
+pub fn init_platform(_tree: Option<&DeviceTree>) -> Chip {
+    klog!("platform: fixed PC devices (8259, 8254, 16550 at {COM1:#x}); no firmware tables are read");
+    Chip
 }
 
 /// Wait for the next interrupt.
@@ -369,9 +423,8 @@ fn init_devices() {
     outb(COM1 + 1, 0);
     outb(COM1 + 3, 3);
     outb(COM1 + 4, 0x0b);
-    // 8259: remap lines 0-15 to vectors 32-47, unmask only the timer (the
-    // other lines are unmasked through `irq_set_enabled`)
-    let unmasked = !(1u8 << TIMER_LINE);
+    // 8259: remap lines 0-15 to vectors 32-47, every line masked (a line is
+    // unmasked through `Chip::set_enabled` when its handler is registered)
     for (port, v) in [
         (PIC1, 0x11),
         (PIC2, 0x11),
@@ -381,7 +434,7 @@ fn init_devices() {
         (PIC2 + 1, pic::CASCADE as u8),
         (PIC1 + 1, 1),
         (PIC2 + 1, 1),
-        (PIC1 + 1, unmasked),
+        (PIC1 + 1, 0xff),
         (PIC2 + 1, 0xff),
     ] {
         outb(port, v);
@@ -412,7 +465,9 @@ fn init_devices() {
 extern "C" fn x86_start(start_info: u64) -> ! {
     init_devices();
     init_tables();
-    let mem = crate::machine::Machine::new();
+    // only for its view of physical memory: the kernel's machine is made
+    // in `kmain`
+    let mem = crate::machine::Machine::new(Chip);
     let Some(info) = pvh::parse(&mem, start_info) else {
         klog!("panic: no PVH start info at {start_info:#x}");
         shutdown(125, false);

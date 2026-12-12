@@ -1,12 +1,14 @@
 //! The `Hal` implementation: physical memory through the linear mapping,
-//! the console, the interrupt controller and the clocks of the architecture
-//! layer; and the `DevIo` implementation drivers use: register access inside
-//! declared device windows, barriers, the clock and the log.
+//! the console and the clocks of the architecture layer; the `IrqChip`
+//! implementation, which is the architecture's interrupt controller and
+//! irq domain ([`arch::Chip`]); and the `DevIo` implementation drivers use:
+//! register access inside declared device windows, barriers, the clock and
+//! the log.
 
 use alloc::vec::Vec;
 
-use mos_core::hal::{Barrier, DevIo, Hal, PhysMem, Width};
-use mos_core::irq::{Lines, Raised};
+use mos_core::hal::{Barrier, DevIo, Hal, IrqChip, IrqSpec, PhysMem, Width};
+use mos_core::irq::{IrqError, Line, Raised};
 
 use crate::arch;
 
@@ -18,15 +20,17 @@ pub fn phys_to_virt(pa: u64) -> usize {
 /// The machine the kernel runs on.
 pub struct Machine {
     boot_epoch_ns: u64,
+    /// the interrupt controller and its irq domain
+    chip: arch::Chip,
     /// register windows the platform declared as device memory
     windows: Vec<(u64, u64)>,
 }
 
 impl Machine {
     /// Read the wall clock once; from then on time comes from the counter.
-    pub fn new() -> Self {
-        let epoch = arch::rtc_seconds().saturating_mul(1_000_000_000);
-        Machine { boot_epoch_ns: epoch.saturating_sub(arch::now_ns()), windows: Vec::new() }
+    pub fn new(chip: arch::Chip) -> Self {
+        let epoch = chip.rtc_seconds().saturating_mul(1_000_000_000);
+        Machine { boot_epoch_ns: epoch.saturating_sub(arch::now_ns()), chip, windows: Vec::new() }
     }
 
     /// Declare a device's register window (spec 01, DM-3). Only windows
@@ -91,20 +95,12 @@ impl Hal for Machine {
         arch::console_rx_irq(on);
     }
 
-    fn irq_lines(&self) -> Lines {
-        arch::irq_lines()
+    fn timer_irq(&self) -> IrqSpec {
+        self.chip.timer_irq()
     }
 
-    fn irq_claim(&mut self) -> Option<Raised> {
-        arch::irq_claim()
-    }
-
-    fn irq_end(&mut self, line: u32) {
-        arch::irq_end(line);
-    }
-
-    fn irq_set_enabled(&mut self, line: u32, on: bool) {
-        arch::irq_set_enabled(line, on);
+    fn console_irq(&self) -> Option<IrqSpec> {
+        self.chip.console_irq()
     }
 
     fn now_ns(&self) -> u64 {
@@ -123,6 +119,28 @@ impl Hal for Machine {
 
     fn hwcap(&self) -> (u64, u64) {
         arch::hwcap()
+    }
+}
+
+impl IrqChip for Machine {
+    fn irq_resolve(&self, spec: &IrqSpec) -> Result<Line, IrqError> {
+        self.chip.resolve(spec)
+    }
+
+    fn irq_configure(&mut self, line: Line) -> Result<(), IrqError> {
+        self.chip.configure(line)
+    }
+
+    fn irq_set_enabled(&mut self, line: u32, on: bool) {
+        self.chip.set_enabled(line, on);
+    }
+
+    fn irq_claim(&mut self) -> Option<Raised> {
+        self.chip.claim()
+    }
+
+    fn irq_end(&mut self, line: u32) {
+        self.chip.end(line);
     }
 }
 

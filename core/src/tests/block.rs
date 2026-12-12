@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Host tests of the block layer (spec 03): validation, completions,
-//! back-pressure, the synchronous helper, the registry, the null device
-//! and the RAM disk.
+//! back-pressure, giving up on a device, buffers, the registry, the null
+//! device and the RAM disk.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -33,6 +33,18 @@ fn bytes(b: &Buffer) -> Vec<u8> {
         Buffer::Heap(v) => v.clone(),
         Buffer::Dma(_) => panic!("heap buffer expected"),
     }
+}
+
+/// Submit a request to a device that completes at the first reap, and
+/// reap it. (Only tests do the two back to back: in the kernel the reap
+/// happens when the waiting task has been woken, `syscall/blk.rs`.)
+fn run(dev: &mut BlockDev<H>, io: &mut H, req: Request) -> Completion {
+    let token = req.token;
+    assert!(matches!(dev.submit(io, req), Submit::Queued));
+    let mut done = dev.reap(io);
+    assert_eq!(done.len(), 1, "one request was in flight");
+    assert_eq!(done[0].token, token);
+    done.remove(0)
 }
 
 fn rejected(s: Submit) -> Completion {
@@ -86,7 +98,7 @@ fn rejected_requests_return_their_buffers() {
     assert_eq!((c.token, c.status), (77, Status::OutOfRange));
     assert_eq!(bytes(&c.segs[0]), vec![9; 1024]);
     assert_eq!(dev.in_flight(), 0);
-    assert!(dev.poll(&mut io).is_empty(), "never queued");
+    assert!(dev.reap(&mut io).is_empty(), "never queued");
 }
 
 #[test]
@@ -98,7 +110,7 @@ fn every_request_completes_exactly_once() {
     }
     let mut seen = Vec::new();
     for _ in 0..10 {
-        for c in dev.poll(&mut io) {
+        for c in dev.reap(&mut io) {
             assert_eq!(c.status, Status::Ok);
             assert_eq!(bytes(&c.segs[0]), vec![0; 4096], "reads return zeros");
             seen.push(c.token);
@@ -116,7 +128,7 @@ fn completions_out_of_order() {
     for t in 0..4 {
         dev.submit(&mut io, Request::write(t, 1, vec![heap(512, 1)], 10 + t));
     }
-    let order: Vec<_> = dev.poll(&mut io).into_iter().map(|c| c.token).collect();
+    let order: Vec<_> = dev.reap(&mut io).into_iter().map(|c| c.token).collect();
     assert_eq!(order, [13, 12, 11, 10]);
 }
 
@@ -135,8 +147,8 @@ fn busy_returns_the_request_unchanged() {
     }
     // a flush on a device without a write cache needs no room
     assert!(matches!(dev.submit(&mut io, Request::flush(4)), Submit::Queued));
-    assert_eq!(dev.poll(&mut io).iter().map(|c| c.token).collect::<Vec<_>>(), [4]);
-    assert_eq!(dev.poll(&mut io).len(), 2);
+    assert_eq!(dev.reap(&mut io).iter().map(|c| c.token).collect::<Vec<_>>(), [4]);
+    assert_eq!(dev.reap(&mut io).len(), 2);
     assert!(matches!(dev.submit(&mut io, Request::read(0, 1, vec![heap(512, 0)], 5)), Submit::Queued));
 }
 
@@ -148,70 +160,58 @@ fn failure_rules_of_the_null_device() {
     dev.submit(&mut io, Request::read(0, 1, vec![heap(512, 7)], 1));
     dev.submit(&mut io, Request::write(11, 2, vec![heap(1024, 7)], 2));
     dev.submit(&mut io, Request::write(12, 1, vec![heap(512, 7)], 3));
-    let mut got: Vec<_> = dev.poll(&mut io).into_iter().map(|c| (c.token, c.status)).collect();
+    let mut got: Vec<_> = dev.reap(&mut io).into_iter().map(|c| (c.token, c.status)).collect();
     got.sort_by_key(|g| g.0);
     assert_eq!(got, [(0, Status::Ok), (1, Status::Io), (2, Status::Unsupported), (3, Status::Ok)]);
 }
 
 #[test]
-fn sync_keeps_other_completions() {
-    let mut io = H { tick: 1, ..Default::default() };
+fn a_reap_looks_once_and_hands_each_completion_out_once() {
+    let mut io = H::default();
     let mut dev = BlockDev::<H>::new(Box::new(null(64, 512, 4).delay(1)));
     dev.submit(&mut io, Request::read(0, 1, vec![heap(512, 5)], 100));
     dev.submit(&mut io, Request::read(1, 1, vec![heap(512, 5)], 101));
-    let c = dev.sync(&mut io, Request::write(2, 1, vec![heap(512, 6)], 102), 1_000_000);
-    assert_eq!((c.token, c.status), (102, Status::Ok));
-    assert_eq!(bytes(&c.segs[0]), vec![6; 512]);
-    let mut rest: Vec<_> = dev.poll(&mut io).into_iter().map(|c| c.token).collect();
-    rest.sort();
-    assert_eq!(rest, [100, 101], "kept, not dropped");
+    // two requests may carry the same token: each still gets its own
+    // completion
+    dev.submit(&mut io, Request::write(2, 1, vec![heap(512, 6)], 100));
+    assert_eq!(dev.in_flight(), 3);
+    // the device is not done yet: a reap does not wait for it
+    assert!(dev.reap(&mut io).is_empty());
+    assert_eq!(dev.in_flight(), 3);
+    let mut got: Vec<_> = dev.reap(&mut io).into_iter().map(|c| (c.token, c.status, bytes(&c.segs[0])[0])).collect();
+    got.sort_by_key(|g| (g.0, g.2));
+    assert_eq!(got, [(100, Status::Ok, 0), (100, Status::Ok, 6), (101, Status::Ok, 0)]);
     assert_eq!(dev.in_flight(), 0);
-
-    // a sync request with the same token as one in flight still gets its
-    // own completion
-    dev.submit(&mut io, Request::read(0, 1, vec![heap(512, 5)], 9));
-    let c = dev.sync(&mut io, Request::read(3, 1, vec![heap(512, 5)], 9), 1_000_000);
-    assert_eq!(c.status, Status::Ok);
-    assert_eq!(dev.poll(&mut io).len(), 1);
-
-    // rejected at once
-    let c = dev.sync(&mut io, Request::read(64, 1, vec![heap(512, 5)], 8), 1_000_000);
-    assert_eq!(c.status, Status::OutOfRange);
+    assert!(dev.reap(&mut io).is_empty(), "exactly once");
 }
 
 #[test]
-fn sync_waits_for_room_then_times_out() {
-    let mut io = H::default();
-    let mut dev = BlockDev::<H>::new(Box::new(null(64, 512, 1).delay(3)));
-    dev.submit(&mut io, Request::read(0, 1, vec![heap(512, 5)], 1));
-    // the device is full; sync polls until the first completes, then runs
-    let c = dev.sync(&mut io, Request::read(1, 1, vec![heap(512, 5)], 2), 1_000_000_000);
-    assert_eq!(c.status, Status::Ok);
-    assert_eq!(dev.poll(&mut io).iter().map(|c| c.token).collect::<Vec<_>>(), [1]);
-
-    // never room: the request comes back with an I/O error
-    let mut dev = BlockDev::<H>::new(Box::new(null(64, 512, 1).delay(u32::MAX)));
-    dev.submit(&mut io, Request::read(0, 1, vec![heap(512, 5)], 1));
-    let c = dev.sync(&mut io, Request::read(1, 1, vec![heap(512, 3)], 2), 10_000);
-    assert_eq!((c.token, c.status), (2, Status::Io));
-    assert_eq!(bytes(&c.segs[0]), vec![3; 512]);
-}
-
-#[test]
-fn sync_timeout_stops_the_device() {
+fn giving_up_stops_the_device_and_fails_what_was_in_flight() {
     let mut io = H::default();
     let mut dev = BlockDev::<H>::new(Box::new(null(64, 512, 4).delay(u32::MAX)));
     dev.submit(&mut io, Request::read(0, 1, vec![heap(512, 5)], 1));
-    let c = dev.sync(&mut io, Request::write(1, 1, vec![heap(512, 4)], 2), 10_000);
-    assert_eq!((c.token, c.status), (2, Status::Io));
-    assert_eq!(bytes(&c.segs[0]), vec![4; 512], "the buffer comes back");
+    dev.submit(&mut io, Request::write(1, 1, vec![heap(512, 4)], 2));
+    // a flush the front end completed itself keeps its status
+    dev.submit(&mut io, Request::flush(3));
+    let mut failed: Vec<_> = dev.abort(&mut io).into_iter().map(|c| (c.token, c.status, c.segs.len())).collect();
+    failed.sort_by_key(|f| f.0);
+    assert_eq!(failed, [(1, Status::Io, 1), (2, Status::Io, 1), (3, Status::Ok, 0)], "everything comes back, buffers included");
     assert!(io.logged("request timed out"));
-    // the other request failed too and is kept for its submitter
-    let rest = dev.poll(&mut io);
-    assert_eq!(rest.iter().map(|c| (c.token, c.status)).collect::<Vec<_>>(), [(1, Status::Io)]);
+    assert_eq!(dev.in_flight(), 0);
     // the device takes nothing more
     let c = rejected(dev.submit(&mut io, Request::read(0, 1, vec![heap(512, 5)], 3)));
     assert_eq!(c.status, Status::Io);
+}
+
+#[test]
+fn a_device_without_dma_hands_out_heap_buffers() {
+    let mut dev = BlockDev::<H>::new(Box::new(null(64, 512, 4)));
+    let b = dev.buffer(1024).unwrap();
+    assert!(matches!(&b, Buffer::Heap(v) if v.len() == 1024 && v.iter().all(|&x| x == 0)));
+    assert!(dev.buffer(4096).is_some());
+    assert!(dev.buffer(4097).is_none(), "at most a page");
+    // giving a heap buffer back is dropping it
+    dev.release(b);
 }
 
 /// A device with a volatile write cache that records durability (BL-8):
@@ -246,7 +246,7 @@ impl Backend<H> for ModelDisk {
         m.pending.push(req);
         Ok(())
     }
-    fn poll(&mut self, _io: &mut H) -> Vec<Completion> {
+    fn reap(&mut self, _io: &mut H) -> Vec<Completion> {
         // one request per poll, oldest first
         let mut m = self.0.borrow_mut();
         if m.pending.is_empty() {
@@ -280,14 +280,16 @@ fn flush_ordering_on_a_cached_device() {
     let mut dev = BlockDev::<H>::new(Box::new(ModelDisk(model.clone())));
     // write A completes before the flush is submitted; write B is still in
     // flight when it is
-    assert_eq!(dev.sync(&mut io, Request::write(1, 1, vec![heap(512, 1)], 1), 1_000_000).status, Status::Ok);
+    assert_eq!(run(&mut dev, &mut io, Request::write(1, 1, vec![heap(512, 1)], 1)).status, Status::Ok);
     dev.submit(&mut io, Request::write(2, 1, vec![heap(512, 2)], 2));
-    assert_eq!(dev.sync(&mut io, Request::flush(3), 1_000_000).status, Status::Ok);
+    dev.submit(&mut io, Request::flush(3));
+    // the device completes one request per reap, oldest first
+    assert_eq!(dev.reap(&mut io).iter().map(|c| c.token).collect::<Vec<_>>(), [2]);
+    assert_eq!(dev.reap(&mut io).iter().map(|c| (c.token, c.status)).collect::<Vec<_>>(), [(3, Status::Ok)]);
     assert_eq!(model.borrow().started, [Op::Write, Op::Write, Op::Flush], "a cached device gets the flush, in submission order");
     assert_eq!(model.borrow().durable, BTreeSet::from([1]), "B was in flight when the flush was submitted");
-    assert_eq!(dev.poll(&mut io).iter().map(|c| c.token).collect::<Vec<_>>(), [2]);
     // a flush submitted after B completed covers B
-    assert_eq!(dev.sync(&mut io, Request::flush(4), 1_000_000).status, Status::Ok);
+    assert_eq!(run(&mut dev, &mut io, Request::flush(4)).status, Status::Ok);
     assert_eq!(model.borrow().durable, BTreeSet::from([1, 2]));
 }
 
@@ -296,9 +298,9 @@ fn flush_on_a_device_without_a_cache_skips_the_device() {
     let mut io = H::default();
     let mut dev = BlockDev::<H>::new(Box::new(null(64, 512, 1).fail(Match::Seq(0), Status::Io)));
     // if the flush reached the device it would be sequence 0 and fail
-    let c = dev.sync(&mut io, Request::flush(1), 1_000);
+    let c = run(&mut dev, &mut io, Request::flush(1));
     assert_eq!(c.status, Status::Ok);
-    let c = dev.sync(&mut io, Request::read(0, 1, vec![heap(512, 1)], 2), 1_000);
+    let c = run(&mut dev, &mut io, Request::read(0, 1, vec![heap(512, 1)], 2));
     assert_eq!(c.status, Status::Io, "the first request the device saw was the read");
 }
 
@@ -345,14 +347,14 @@ fn ram_disk_matches_a_model() {
                 0 | 1 => {
                     let fill = (step % 251) as u8;
                     let segs = segs_len.iter().map(|&l| heap(l, fill)).collect();
-                    let c = dev.sync(&mut io, Request::write(sector, n, segs, step), 1_000_000);
+                    let c = run(&mut dev, &mut io, Request::write(sector, n, segs, step));
                     assert_eq!(c.status, Status::Ok);
                     model[at..at + len].fill(fill);
                 }
-                2 => assert_eq!(dev.sync(&mut io, Request::flush(step), 1_000_000).status, Status::Ok),
+                2 => assert_eq!(run(&mut dev, &mut io, Request::flush(step)).status, Status::Ok),
                 _ => {
                     let segs = segs_len.iter().map(|&l| heap(l, 0xaa)).collect();
-                    let c = dev.sync(&mut io, Request::read(sector, n, segs, step), 1_000_000);
+                    let c = run(&mut dev, &mut io, Request::read(sector, n, segs, step));
                     assert_eq!(c.status, Status::Ok);
                     let got: Vec<u8> = c.segs.iter().flat_map(bytes).collect();
                     assert_eq!(got, model[at..at + len], "step {step}");
@@ -370,12 +372,12 @@ fn ram_disk_creation() {
     assert!(RamDisk::new(u64::MAX / 512, 512, 1).is_none(), "too big for the heap");
     let mut io = H::default();
     let mut dev = BlockDev::<H>::new(Box::new(RamDisk::new(8, 512, 1).unwrap()));
-    let c = dev.sync(&mut io, Request::read(0, 8, vec![heap(4096, 0x11)], 0), 1_000);
+    let c = run(&mut dev, &mut io, Request::read(0, 8, vec![heap(4096, 0x11)], 0));
     assert_eq!(bytes(&c.segs[0]), vec![0; 4096], "starts zeroed");
-    // a full RAM disk queue reports busy until polled
+    // a full RAM disk queue reports busy until its completions are reaped
     dev.submit(&mut io, Request::read(0, 1, vec![heap(512, 0)], 1));
     assert!(matches!(dev.submit(&mut io, Request::read(0, 1, vec![heap(512, 0)], 2)), Submit::Busy(_)));
-    assert_eq!(dev.poll(&mut io).len(), 1);
+    assert_eq!(dev.reap(&mut io).len(), 1);
 }
 
 #[test]
@@ -391,22 +393,26 @@ fn registry_names_and_gone_devices() {
     reg.unregister(&mut io, a, None);
     assert!(!reg.is_live(a) && reg.is_live(b));
     // in-flight requests complete with "device gone", buffers back
-    let mut gone = reg.poll(&mut io, a);
+    let mut gone = reg.reap(&mut io, a);
     gone.sort_by_key(|c| c.token);
     assert_eq!(gone.iter().map(|c| (c.token, c.status, c.segs.len())).collect::<Vec<_>>(), [(1, Status::Gone, 1), (2, Status::Gone, 1)]);
-    assert!(reg.poll(&mut io, a).is_empty(), "exactly once");
+    assert!(reg.reap(&mut io, a).is_empty(), "exactly once");
     // every operation reports gone
     assert_eq!(rejected(reg.submit(&mut io, a, Request::read(0, 1, vec![heap(512, 1)], 3))).status, Status::Gone);
-    assert_eq!(reg.sync(&mut io, a, Request::flush(4), 1_000).status, Status::Gone);
+    assert_eq!(rejected(reg.submit(&mut io, a, Request::flush(4))).status, Status::Gone);
     assert!(reg.get(a).is_err());
+    assert_eq!(reg.geometry(a), Err(Status::Gone));
     reg.unregister(&mut io, a, None);
     // names are never reused
     let c = reg.register(BlockDev::new(Box::new(null(8, 512, 1))));
     assert_eq!(reg.name(c).unwrap(), "blk2");
     assert_eq!(reg.ids().count(), 3);
-    assert!(reg.poll(&mut io, BlockId(9)).is_empty());
-    assert_eq!(reg.sync(&mut io, b, Request::flush(5), 1_000).status, Status::Ok);
+    assert!(reg.reap(&mut io, BlockId(9)).is_empty());
+    assert!(matches!(reg.submit(&mut io, b, Request::flush(5)), Submit::Queued));
+    assert_eq!(reg.reap(&mut io, b).iter().map(|c| (c.token, c.status)).collect::<Vec<_>>(), [(5, Status::Ok)]);
     assert_eq!(reg.get(b).unwrap().geometry().sectors, 64);
+    assert_eq!(reg.geometry(b).map(|g| g.sectors), Ok(64));
+    assert_eq!(reg.geometry(BlockId(9)), Err(Status::Gone));
 }
 
 #[test]
@@ -415,11 +421,11 @@ fn unregister_keeps_collected_completions() {
     let mut reg = Registry::<H>::new();
     let a = reg.register(BlockDev::new(Box::new(null(64, 512, 4).delay(u32::MAX))));
     let dev = reg.get(a).unwrap();
-    // a flush completed by the front end but not yet polled keeps its status
+    // a flush completed by the front end but not yet reaped keeps its status
     dev.submit(&mut io, Request::flush(1));
     dev.submit(&mut io, Request::read(0, 1, vec![heap(512, 1)], 2));
     reg.unregister(&mut io, a, None);
-    let mut got: Vec<_> = reg.poll(&mut io, a).into_iter().map(|c| (c.token, c.status)).collect();
+    let mut got: Vec<_> = reg.reap(&mut io, a).into_iter().map(|c| (c.token, c.status)).collect();
     got.sort_by_key(|g| g.0);
     assert_eq!(got, [(1, Status::Ok), (2, Status::Gone)]);
 }
@@ -437,7 +443,7 @@ impl Backend<H> for Lossy {
     fn start(&mut self, _io: &mut H, _req: Request) -> Result<(), (Refusal, Request)> {
         Ok(())
     }
-    fn poll(&mut self, _io: &mut H) -> Vec<Completion> {
+    fn reap(&mut self, _io: &mut H) -> Vec<Completion> {
         // a completion for an id the front end never handed out is ignored
         vec![Completion { token: 999, status: Status::Ok, segs: vec![] }]
     }
@@ -455,11 +461,11 @@ fn lost_requests_still_complete_once() {
     let mut reg = Registry::<H>::new();
     let a = reg.register(BlockDev::new(Box::new(Lossy)));
     reg.submit(&mut io, a, Request::read(0, 1, vec![heap(512, 1)], 5));
-    assert!(reg.poll(&mut io, a).is_empty());
-    let c = reg.sync(&mut io, a, Request::read(0, 1, vec![heap(512, 1)], 6), 5_000);
-    assert_eq!((c.token, c.status), (0, Status::Io), "timed out, nothing came back");
+    assert!(reg.reap(&mut io, a).is_empty());
+    // giving up on it brings nothing back either
+    assert!(reg.get(a).unwrap().abort(&mut io).is_empty());
     reg.unregister(&mut io, a, None);
-    let got: Vec<_> = reg.poll(&mut io, a).into_iter().map(|c| (c.token, c.status, c.segs.len())).collect();
+    let got: Vec<_> = reg.reap(&mut io, a).into_iter().map(|c| (c.token, c.status, c.segs.len())).collect();
     assert!(got.contains(&(5, Status::Gone, 0)));
 }
 
@@ -482,7 +488,7 @@ fn backend_refusals() {
                 req,
             ))
         }
-        fn poll(&mut self, _io: &mut H) -> Vec<Completion> {
+        fn reap(&mut self, _io: &mut H) -> Vec<Completion> {
             vec![]
         }
         fn abort(&mut self, _io: &mut H) -> Vec<Completion> {
@@ -501,7 +507,7 @@ fn backend_refusals() {
     let mut dev = BlockDev::<H>::new(Box::new(Refuser(Refusal::Fail(Status::Unsupported))));
     let c = rejected(dev.submit(&mut io, Request::read(0, 1, vec![heap(512, 1)], 8)));
     assert_eq!((c.token, c.status, c.segs.len()), (8, Status::Unsupported, 1));
-    assert!(dev.alloc_buffer().is_none());
+    assert_eq!(dev.in_flight(), 0);
 }
 
 #[test]

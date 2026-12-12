@@ -17,8 +17,12 @@
 //! mode ([`Trap::Irq`]) or the machine's idle wait; either way the machine
 //! loop calls [`Kernel::service_irqs`] before anything else. That is the
 //! only place device input enters the kernel: nothing polls a device from
-//! the scheduler. See [`crate::irq`].
+//! the scheduler. Every handler is registered in one table
+//! ([`Kernel::irqs`]): the tick's and the console's by the kernel itself,
+//! the device drivers' through the driver model ([`Kernel::devices`]), which
+//! lives as long as the kernel does. See [`crate::irq`].
 
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::format;
 use alloc::string::String;
@@ -27,12 +31,15 @@ use alloc::vec::Vec;
 
 use crate::abi::{self, Timespec};
 use crate::arch::{Arch, Trap, UserFrame};
+use crate::block::virtio_blk::VirtioBlkDriver;
+use crate::block::{self, BlockDev, RamDisk};
 use crate::cmdline::Cmdline;
+use crate::dev::{DeviceModel, Env, platform};
 use crate::elf;
 use crate::errno::{Errno, KResult};
 use crate::fs::{self, Ctx, Dev, Ino, Kind, Tmpfs};
-use crate::hal::Hal;
-use crate::irq::{self, Raised, Source};
+use crate::hal::{Hal, IrqSpec};
+use crate::irq::{self, Dispatch, IrqReturn, Raised};
 use crate::mm::aspace::{SIGTRAMP, STACK_SIZE, STACK_TOP, Segv};
 use crate::mm::{AddressSpace, Blob, FrameAlloc, Mm, PAGE, Prot, VmaKind, page_down, page_up};
 use crate::pipe::Pipe;
@@ -43,6 +50,7 @@ use crate::task::{
     status_exited, status_signaled,
 };
 use crate::tty::Tty;
+use crate::virtio::MmioDriver;
 
 /// How a syscall ends when it does not simply return a value.
 #[derive(Debug, PartialEq, Eq)]
@@ -119,8 +127,20 @@ pub struct Kernel<H: Hal> {
     pub(crate) fifo_wait: BTreeMap<Pid, (usize, bool, u64)>,
     /// the console terminal
     pub tty: Tty,
-    /// interrupt lines, their sources and counters
-    pub irqs: irq::Table,
+    /// the one registry of interrupt handlers: lines, names and counts
+    pub irqs: irq::Table<Kernel<H>>,
+    /// the driver model: device records, drivers and their bindings
+    pub devices: DeviceModel<H, block::Registry<H>>,
+    /// the block devices drivers (and the kernel) registered
+    pub blocks: block::Registry<H>,
+    /// the console UART's line at the interrupt controller, if it has one
+    pub(crate) console_line: Option<u32>,
+    /// completions of block requests whose waiter has not run yet, by token
+    pub(crate) blk_done: BTreeMap<u64, block::Completion>,
+    /// tokens of block requests whose waiter is gone
+    pub(crate) blk_orphans: BTreeSet<u64>,
+    /// the next block request token
+    pub(crate) blk_next: u64,
     /// bytes the console interrupt took from the UART, not yet through the
     /// terminal's line discipline
     pub console_rx: irq::Ring,
@@ -145,14 +165,14 @@ pub struct Kernel<H: Hal> {
 }
 
 impl<H: Hal> Kernel<H> {
-    /// A kernel with an empty filesystem and no processes.
+    /// A kernel with an empty filesystem and no processes. The scheduler
+    /// tick and the console UART request their interrupts here, like any
+    /// driver would: resolved through the machine's irq domain, configured,
+    /// registered. The tick's line is enabled at once; the console's when
+    /// the kernel boots ([`Kernel::boot`]).
     pub fn new(mut hal: H, frames: FrameAlloc, kernel_root: u64) -> Self {
         let rng = hal.entropy() | 1;
-        let lines = hal.irq_lines();
-        let mut irqs = irq::Table::default();
-        irqs.register(lines.timer, Source::Timer);
-        irqs.register(lines.console, Source::Console);
-        Kernel {
+        let mut k = Kernel {
             hal,
             arch: <H::Frame as UserFrame>::ARCH,
             frames,
@@ -169,7 +189,13 @@ impl<H: Hal> Kernel<H> {
             futexes: BTreeMap::new(),
             fifo_wait: BTreeMap::new(),
             tty: Tty::default(),
-            irqs,
+            irqs: irq::Table::default(),
+            devices: DeviceModel::new(),
+            blocks: block::Registry::new(),
+            console_line: None,
+            blk_done: BTreeMap::new(),
+            blk_orphans: BTreeSet::new(),
+            blk_next: 0,
             console_rx: irq::Ring::default(),
             generation: 0,
             shutdown: None,
@@ -182,7 +208,77 @@ impl<H: Hal> Kernel<H> {
             unknown_logged: BTreeSet::new(),
             rng,
             flocks: BTreeMap::new(),
+        };
+        // the tick itself has no work: deadlines are checked by `schedule`
+        // and the time slice by `handle_trap`
+        let timer = k.hal.timer_irq();
+        if let Some(line) = k.request_irq(timer, "timer", Box::new(|_| IrqReturn::Handled)) {
+            k.hal.irq_set_enabled(line, true);
         }
+        if let Some(spec) = k.hal.console_irq() {
+            k.console_line = k.request_irq(spec, "uart", Box::new(|k: &mut Kernel<H>| k.console_irq()));
+        }
+        let mut env = Env { io: &mut k.hal, frames: &mut k.frames, irqs: &mut k.irqs, subsys: &mut k.blocks };
+        k.devices.register_driver(&mut env, Box::new(MmioDriver));
+        k.devices.register_driver(&mut env, Box::new(VirtioBlkDriver));
+        k
+    }
+
+    /// Request an interrupt for the kernel itself: translate the firmware
+    /// specifier through the machine's irq domain, program the trigger
+    /// mode it asks for, and register `handler` under `name`. Returns the
+    /// controller line, still masked; `None` (and a log line) if the
+    /// machine cannot provide it.
+    fn request_irq(&mut self, spec: IrqSpec, name: &str, handler: irq::Handler<Kernel<H>>) -> Option<u32> {
+        // registered first: a line somebody else has is refused before its
+        // configuration is touched
+        let got = self.hal.irq_resolve(&spec).and_then(|line| {
+            let id = self.irqs.request(line, name, handler)?;
+            self.hal.irq_configure(line).map(|()| line).inspect_err(|_| {
+                self.irqs.free(id);
+            })
+        });
+        match got {
+            Ok(line) => Some(line.number),
+            Err(e) => {
+                self.log(&format!("irq: no interrupt for {name}: {e:?} (specifier {:x?})", spec.as_slice()));
+                None
+            }
+        }
+    }
+
+    /// Hand the platform's device nodes to the driver model: a record for
+    /// each, offered to the drivers (the virtio-mmio transport and the
+    /// virtio block driver), which request their interrupts and register
+    /// their devices. Call it before [`Kernel::boot`], which makes the
+    /// device files.
+    pub fn add_devices(&mut self, nodes: Vec<platform::Node>) {
+        let mut env = Env { io: &mut self.hal, frames: &mut self.frames, irqs: &mut self.irqs, subsys: &mut self.blocks };
+        platform::add_records(&mut self.devices, &mut env, nodes);
+        let records = self.devices.records();
+        let bound = records.iter().filter(|r| self.devices.bound_driver(r.id).is_some()).count();
+        let mut lines = vec![format!("devices: {} records, {bound} bound", records.len())];
+        // the devices found on buses (virtio devices on their transports)
+        for r in records.iter().filter(|r| r.parent.is_some()) {
+            lines.push(format!("devices: {}: {}", r.name, self.devices.bound_driver(r.id).unwrap_or("no driver")));
+        }
+        for line in lines {
+            self.log(&line);
+        }
+    }
+
+    /// Unbind every driver before the machine powers off: each quiesces
+    /// its device (a virtio device is reset, so it stops using queue
+    /// memory), its interrupt line is masked and its handler removed, and
+    /// its DMA frames go back to the frame allocator. Reports the frames
+    /// that did not come back.
+    pub fn shutdown_devices(&mut self) {
+        let held = self.devices.dma_frames();
+        let before = self.frames.free_frames();
+        let mut env = Env { io: &mut self.hal, frames: &mut self.frames, irqs: &mut self.irqs, subsys: &mut self.blocks };
+        self.devices.unbind_all(&mut env);
+        let returned = self.frames.free_frames().saturating_sub(before);
+        self.log(&format!("devices: all unbound, {} DMA frames not returned", held.saturating_sub(returned)));
     }
 
     /// Write a kernel message to the console.
@@ -221,14 +317,28 @@ impl<H: Hal> Kernel<H> {
         self.fs.write_file(b"/proc/cpuinfo", format!("processor\t: 0\nmodel name\t: minimal_os {machine}\n\n").as_bytes())?;
         self.log(&format!("initramfs: {n} entries, {} bytes", initrd.len()));
         self.trace = cmdline.trace;
+        if let Some(kib) = cmdline.ramdisk {
+            self.add_ramdisk(kib);
+        }
+        self.make_block_nodes()?;
         if cmdline.no_console_irq {
             self.log("console: receive interrupt left disabled (mos.console_irq=off): no console input");
-        } else {
+        } else if let Some(line) = self.console_line {
             // the line first, then the device: an interrupt the UART already
             // has pending is then seen as a fresh request by the controller
-            let line = self.hal.irq_lines().console;
             self.hal.irq_set_enabled(line, true);
             self.hal.console_rx_irq(true);
+        } else {
+            self.log("console: no receive interrupt: no console input");
+        }
+        if let Some(name) = &cmdline.irq_off {
+            match self.irqs.find(name).and_then(|id| self.irqs.line(id)) {
+                Some(line) => {
+                    self.hal.irq_set_enabled(line.number, false);
+                    self.log(&format!("irq: {name} left masked (mos.irq_off)"));
+                }
+                None => self.log(&format!("irq: no line named {name} (mos.irq_off)")),
+            }
         }
         let init = match &cmdline.init {
             Some(p) => p.clone(),
@@ -248,6 +358,30 @@ impl<H: Hal> Kernel<H> {
         }
         self.log(&format!("init: {init}"));
         self.spawn_init(init.as_bytes(), argv, env)
+    }
+
+    /// `mos.ramdisk=KIB`: a RAM disk as the next block device.
+    fn add_ramdisk(&mut self, kib: u64) {
+        match kib.checked_mul(1024 / block::SECTOR).and_then(|sectors| RamDisk::new(sectors, block::SECTOR as u32, 4)) {
+            Some(disk) => {
+                let id = self.blocks.register(BlockDev::new(Box::new(disk)));
+                self.log(&format!("ramdisk: blk{}: {kib} KiB", id.0));
+            }
+            None => self.log(&format!("ramdisk: cannot make one of {kib} KiB")),
+        }
+    }
+
+    /// A device file `/dev/blkN` for every registered block device.
+    fn make_block_nodes(&mut self) -> KResult<()> {
+        let dev = self.fs.mkdir_all(b"/dev")?;
+        for id in self.blocks.ids().collect::<Vec<_>>() {
+            let name = format!("{}{}", block::PREFIX, id.0);
+            match self.fs.mknod(dev, name.as_bytes(), 0o600, Kind::Dev(Dev::Block(id.0 as u32))) {
+                Ok(_) | Err(Errno::EEXIST) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
     }
 
     /// Create process 1 running `path`, with the console on fds 0 to 2.
@@ -321,6 +455,7 @@ impl<H: Hal> Kernel<H> {
             clear_tid: 0,
             name: Vec::new(),
             vfork_child: None,
+            blk: None,
         }
     }
 
@@ -505,12 +640,19 @@ impl<H: Hal> Kernel<H> {
                     continue;
                 }
             };
-            match self.irqs.dispatch(line) {
-                // the tick itself has no work: deadlines are checked by
-                // `schedule` and the time slice by `handle_trap`
-                Some(Source::Timer) => {}
-                Some(Source::Console) => self.console_irq(),
-                None => {
+            match irq::dispatch(self, |k| &mut k.irqs, line) {
+                // the handler left work for a waiting task: blocked system
+                // calls run again
+                Dispatch::Ran(IrqReturn::Wake) => self.generation += 1,
+                Dispatch::Ran(_) => {}
+                Dispatch::Stuck => {
+                    // a level-triggered line that keeps being raised while
+                    // its handler finds nothing to do would be raised for
+                    // ever: nobody is quieting the device
+                    self.hal.irq_set_enabled(line, false);
+                    self.log(&format!("irq {line}: raised {} times and never claimed by its handler, line masked", irq::STUCK_LIMIT));
+                }
+                Dispatch::Unowned => {
                     // Nobody can quiet the device behind an unknown line, so
                     // the line itself is masked: a level-triggered one would
                     // otherwise be raised again forever.
@@ -520,6 +662,7 @@ impl<H: Hal> Kernel<H> {
                     }
                 }
             }
+            // after the handler: by now the device has withdrawn its request
             self.hal.irq_end(line);
         }
         // an interrupt was taken and the controller had nothing to show
@@ -533,14 +676,17 @@ impl<H: Hal> Kernel<H> {
     /// stops early) and run the line discipline. The ring is passed on to
     /// the terminal whenever it fills, so bytes are dropped (and counted)
     /// only when the terminal is full as well.
-    fn console_irq(&mut self) {
+    fn console_irq(&mut self) -> IrqReturn {
+        let mut any = false;
         while let Some(b) = self.hal.console_read() {
+            any = true;
             if self.console_rx.is_full() {
                 self.feed_tty();
             }
             self.console_rx.push(b);
         }
         self.feed_tty();
+        if any { IrqReturn::Handled } else { IrqReturn::None }
     }
 
     /// Pass received bytes from the ring through the terminal's line
@@ -616,8 +762,10 @@ impl<H: Hal> Kernel<H> {
         for (tid, block) in blocked {
             let Some(t) = self.threads.get(&tid) else { continue };
             let expired = t.deadline.is_some_and(|d| now >= d);
-            let seen = t.seen_gen;
-            let signal = self.peek_signal(tid);
+            let (seen, in_block_io) = (t.seen_gen, t.blk.is_some());
+            // a wait for a block device ends with the request, as on Linux;
+            // only SIGKILL cuts it short
+            let signal = self.peek_signal(tid).filter(|&s| !in_block_io || s == abi::SIGKILL);
             match block {
                 Block::Sleep if expired => self.complete(tid, 0),
                 Block::Futex(s, a) if expired => {
@@ -638,6 +786,7 @@ impl<H: Hal> Kernel<H> {
     /// End a blocked syscall because signal `sig` is about to be handled:
     /// `EINTR`, or a transparent restart when the handler asked for one.
     fn interrupt(&mut self, tid: Pid, sig: i32) {
+        self.blk_orphan(tid);
         let restart =
             self.proc_of(tid).ok().and_then(|p| p.actions.get(sig as usize - 1)).is_some_and(|a| a.handler > abi::SIG_IGN && a.flags & abi::SA_RESTART != 0);
         let Some(t) = self.threads.get_mut(&tid) else { return };
@@ -964,6 +1113,7 @@ impl<H: Hal> Kernel<H> {
     // ---- process lifecycle ----
 
     fn remove_thread(&mut self, tid: Pid) {
+        self.blk_orphan(tid);
         let Some(t) = self.threads.remove(&tid) else { return };
         self.runq.retain(|&x| x != tid);
         self.fifo_wait.remove(&tid);
@@ -1267,5 +1417,11 @@ impl<H: Hal> Kernel<H> {
         }
         self.generation += 1;
         Ok(())
+    }
+}
+
+impl<H: Hal> irq::Context<H> for Kernel<H> {
+    fn machine(&mut self) -> &mut H {
+        &mut self.hal
     }
 }

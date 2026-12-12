@@ -7,7 +7,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use crate::hal::{Barrier, DevIo, IrqSpec, PhysMem, Width};
+use crate::hal::{Barrier, DevIo, IrqChip, IrqSpec, PhysMem, Width};
+use crate::irq::domain::Gic;
+use crate::irq::{IrqError, Line, Raised};
 use crate::testutil::FakeMem;
 
 /// One thing the driver did to the machine.
@@ -19,8 +21,12 @@ pub enum Ev {
     Write(u64, Width, u64),
     /// a barrier
     Barrier(Barrier),
-    /// an interrupt line enabled or disabled
-    Irq(IrqSpec, bool),
+    /// an interrupt line's trigger mode programmed at the controller
+    IrqConfig(Line),
+    /// an interrupt line unmasked or masked at the controller
+    Irq(u32, bool),
+    /// end of interrupt for a line
+    IrqEnd(u32),
     /// a memory read (only in the trace): address, length
     MemRead(u64, usize),
     /// a memory write (only in the trace): address, length
@@ -62,8 +68,11 @@ pub struct FakeDevHal {
     pub tick: u64,
     /// log lines
     pub logs: Vec<String>,
-    /// whether interrupt routing exists
-    pub irq_routing: bool,
+    /// the phandle of the machine's interrupt controller (its irq domain
+    /// is the GIC's)
+    pub gic: u32,
+    /// the controller refuses to configure any line
+    pub refuse_config: bool,
     /// when set, every event and every memory access, in order
     pub trace: Option<RefCell<Vec<Ev>>>,
 }
@@ -79,7 +88,8 @@ impl Default for FakeDevHal {
             now: Cell::new(1_000),
             tick: 1_000,
             logs: Vec::new(),
-            irq_routing: true,
+            gic: 0,
+            refuse_config: false,
             trace: None,
         }
     }
@@ -185,12 +195,37 @@ impl DevIo for FakeDevHal {
         t
     }
 
-    fn irq_set_enabled(&mut self, irq: IrqSpec, on: bool) -> bool {
-        self.event(Ev::Irq(irq, on));
-        self.irq_routing
-    }
-
     fn log(&mut self, args: core::fmt::Arguments) {
         self.logs.push(args.to_string());
+    }
+}
+
+impl IrqChip for FakeDevHal {
+    fn irq_resolve(&self, spec: &IrqSpec) -> Result<Line, IrqError> {
+        Gic { phandle: self.gic }.translate(spec)
+    }
+    fn irq_configure(&mut self, line: Line) -> Result<(), IrqError> {
+        if self.refuse_config {
+            return Err(IrqError::BadTrigger);
+        }
+        self.event(Ev::IrqConfig(line));
+        Ok(())
+    }
+    fn irq_set_enabled(&mut self, line: u32, on: bool) {
+        self.event(Ev::Irq(line, on));
+    }
+    fn irq_claim(&mut self) -> Option<Raised> {
+        None
+    }
+    fn irq_end(&mut self, line: u32) {
+        self.event(Ev::IrqEnd(line));
+    }
+}
+
+/// The machine is its own dispatch context in driver tests: the table's
+/// handlers are the drivers' and get the machine itself.
+impl crate::irq::Context<FakeDevHal> for FakeDevHal {
+    fn machine(&mut self) -> &mut FakeDevHal {
+        self
     }
 }

@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use crate::abi::{self, Packer, S_IFCHR, S_IFIFO, S_IFMT, S_IFREG, S_IFSOCK, Stat, Timespec};
 use crate::errno::{Errno, KResult};
-use crate::fs::{Ctx, Ino, Kind, ProcNode};
+use crate::fs::{Ctx, Dev, Ino, Kind, ProcNode};
 use crate::hal::Hal;
 use crate::kernel::{Kernel, SysErr, SysResult};
 use crate::mm::PAGE;
@@ -232,6 +232,7 @@ impl<H: Hal> Kernel<H> {
             |mode: u32, size: u64, rdev: u32| Stat { ino: 0x1000 + ofd as u64, mode, nlink: 1, uid: 0, gid: 0, rdev, size, atime: now, mtime: now, ctime: now };
         Ok(match &f.kind {
             FileKind::File(i) | FileKind::Dir(i) | FileKind::Path(i) => self.fs.stat(*i)?,
+            FileKind::Dev(d @ Dev::Block(_)) => anon(abi::S_IFBLK | 0o600, 0, d.rdev()),
             FileKind::Dev(d) => anon(S_IFCHR | 0o666, 0, d.rdev()),
             FileKind::PipeR(_) | FileKind::PipeW(_) => anon(S_IFIFO | 0o600, 0, 0),
             FileKind::Snapshot(s) => anon(S_IFREG | 0o444, s.len() as u64, 0),

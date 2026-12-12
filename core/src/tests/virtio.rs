@@ -7,11 +7,12 @@ use std::rc::Rc;
 
 use super::fakedev::{Ev, FakeDevHal};
 use super::virtsim::{Backend, Seen, SimVirtio};
-use crate::dev::{BindCx, Bound, DevError, DevId, DevResult, DeviceModel, Driver, Env, Id, Identity, Released, Resource, State, UnbindCx};
+use crate::dev::{BindCx, Bound, DevError, DevId, DevResult, DeviceModel, Driver, Env, Id, Identity, IrqHandle, Released, Resource, State, UnbindCx};
 use crate::hal::{Barrier, IrqSpec, PhysMem, Width};
+use crate::irq::{Dispatch, IrqReturn, Line, Table, Trigger};
 use crate::mm::{FrameAlloc, PAGE};
 use crate::testutil::FakeMem;
-use crate::virtio::mmio::{self, MmioDriver, Transport};
+use crate::virtio::mmio::{self, MmioDriver, Notice, Transport};
 use crate::virtio::queue::{Chain, DESC_NEXT, DESC_WRITE};
 use crate::virtio::{SplitQueue, bit, feature, status};
 
@@ -21,11 +22,14 @@ type Q = SplitQueue<u64>;
 const SLOT: u64 = 0x0a00_0000;
 const LEN: u64 = 0x200;
 const RAM: u64 = 0x8000_0000;
+/// The line of the slot's interrupt (shared interrupt 16, rising edge).
+const LINE: Line = Line { number: 48, trigger: Trigger::Edge };
 
 #[derive(Default)]
 struct Slots {
     transport: Option<Transport>,
     queue: Option<Q>,
+    irq: Option<(IrqHandle, Notice)>,
     gone: Vec<(u64, u64)>,
     error: Option<DevError>,
 }
@@ -87,16 +91,28 @@ fn standard(wanted: u64, window: fn(&mut BindCx<'_, H, Slots>) -> DevResult<crat
                 return Err(e);
             }
         };
+        // the device's interrupt, where the record has one: requested and
+        // unmasked before the device is told the driver is ready
+        let irq = match cx.record().resources.iter().position(|r| matches!(r, Resource::Irq(_))) {
+            Some(res) => {
+                let (irq, notice) = t.interrupt(cx, res, "virtio-test")?;
+                irq.set_enabled(cx.io(), true)?;
+                Some((irq, notice))
+            }
+            None => None,
+        };
         t.ready(cx.io())?;
         let s = cx.subsys();
         s.transport = Some(t);
         s.queue = Some(q);
+        s.irq = irq;
         Ok(())
     })
 }
 
 struct World {
     io: H,
+    irqs: Table<H>,
     frames: FrameAlloc,
     slots: Slots,
     model: DeviceModel<H, Slots>,
@@ -110,10 +126,10 @@ impl World {
         let sim = Rc::new(RefCell::new(sim));
         let mut io = FakeDevHal::default();
         io.attach(SLOT, LEN, Box::new(sim.clone()));
-        World { io, frames, slots: Slots::default(), model: DeviceModel::new(), sim }
+        World { io, irqs: Table::default(), frames, slots: Slots::default(), model: DeviceModel::new(), sim }
     }
     fn env(&mut self) -> (&mut DeviceModel<H, Slots>, Env<'_, H, Slots>) {
-        (&mut self.model, Env { io: &mut self.io, frames: &mut self.frames, subsys: &mut self.slots })
+        (&mut self.model, Env { io: &mut self.io, frames: &mut self.frames, irqs: &mut self.irqs, subsys: &mut self.slots })
     }
     fn register(&mut self, d: Box<dyn Driver<H, Slots>>) {
         let (m, mut env) = self.env();
@@ -184,6 +200,16 @@ fn empty_slot_binds_without_a_device() {
     let slot = w.add_slot(mmio::COMPATIBLE);
     assert_eq!(w.model.bound_driver(slot), Some("virtio-mmio"));
     assert_eq!(w.model.records().len(), 1, "no virtio record for an empty slot");
+    // the transport version of an empty slot does not matter (QEMU's are
+    // legacy unless told otherwise): there is nothing to drive, and nothing
+    // to complain about
+    let mut legacy = SimVirtio::new(0, V1, 64);
+    legacy.version = 1;
+    let mut w = World::new(legacy);
+    w.register(Box::new(MmioDriver));
+    let slot = w.add_slot(mmio::COMPATIBLE);
+    assert_eq!(w.model.bound_driver(slot), Some("virtio-mmio"));
+    assert!(w.io.logs.is_empty(), "{:?}", w.io.logs);
 }
 
 #[test]
@@ -430,7 +456,7 @@ fn chains_reach_the_device_in_order() {
     assert_eq!(sim.notifies, 1);
     drop(sim);
     let (io, q) = w.queue();
-    let done = q.poll(io).unwrap();
+    let done = q.reap(io).unwrap();
     assert_eq!(done.len(), 1);
     assert_eq!((done[0].token, done[0].payload, done[0].written), (42, 7, 0));
 }
@@ -488,7 +514,7 @@ fn barrier_order_on_submit_and_poll() {
     w.release();
     let (io, q) = w.queue();
     io.start_trace();
-    assert_eq!(q.poll(io).unwrap().len(), 1);
+    assert_eq!(q.reap(io).unwrap().len(), 1);
     let t = io.take_trace();
     // VM-14: device index, read barrier, then the entries
     let i = |e: &Ev| t.iter().position(|x| x == e).unwrap();
@@ -505,10 +531,10 @@ fn out_of_order_completions_and_tokens() {
         q.submit(io, &rd(&[(0x1000 * (t + 1), 8)]), 100 + t, t).unwrap();
     }
     assert_eq!(q.free_descriptors(), 4);
-    assert!(q.poll(io).unwrap().is_empty());
+    assert!(q.reap(io).unwrap().is_empty());
     w.release();
     let (io, q) = w.queue();
-    let done = q.poll(io).unwrap();
+    let done = q.reap(io).unwrap();
     let got: Vec<_> = done.iter().map(|d| (d.token, d.payload)).collect();
     assert_eq!(got, [(103, 3), (102, 2), (101, 1), (100, 0)]);
     assert_eq!(q.free_descriptors(), 8);
@@ -522,7 +548,7 @@ fn index_wraps_after_many_requests() {
     let n = 70_000u64;
     for t in 0..n {
         q.submit(io, &rd(&[(0x1000, 4), (0x2000, 4)]), t, t).unwrap();
-        let done = q.poll(io).unwrap();
+        let done = q.reap(io).unwrap();
         assert_eq!(done.len(), 1);
         assert_eq!(done[0].token, t);
     }
@@ -540,10 +566,10 @@ fn bogus_completion_breaks_the_queue() {
     w.sim.borrow_mut().bogus_head = Some(5);
     let (io, q) = w.queue();
     q.submit(io, &rd(&[(0x1000, 4)]), 1, 1).unwrap();
-    assert!(q.poll(io).unwrap().is_empty());
+    assert!(q.reap(io).unwrap().is_empty());
     assert!(q.is_broken());
     assert!(io.logged("completion names descriptor 5, which is not outstanding"));
-    assert_eq!(q.poll(io).unwrap_err(), DevError::Io);
+    assert_eq!(q.reap(io).unwrap_err(), DevError::Io);
     assert_eq!(q.submit(io, &rd(&[(0x1000, 4)]), 2, 2).unwrap_err(), (DevError::Io, 2));
 
     // a device index running ahead of the queue is a device error too
@@ -551,7 +577,7 @@ fn bogus_completion_breaks_the_queue() {
     let used = w.sim.borrow().queues[0].device;
     w.io.mem.write(used + 2, &100u16.to_le_bytes());
     let (io, q) = w.queue();
-    assert!(q.poll(io).unwrap().is_empty());
+    assert!(q.reap(io).unwrap().is_empty());
     assert!(q.is_broken());
     assert!(io.logged("ran 100 entries ahead"));
 }
@@ -571,7 +597,7 @@ fn needs_reset_breaks_the_device() {
     q.submit(io, &rd(&[(0x1000, 4)]), 1, 1).unwrap();
     w.sim.borrow_mut().status |= status::DEVICE_NEEDS_RESET;
     let (io, q) = w.queue();
-    assert_eq!(q.poll(io).unwrap().len(), 1);
+    assert_eq!(q.reap(io).unwrap().len(), 1);
     assert!(q.is_broken());
     // the driver resets the device and fails what is left (VM-7)
     w.sim.borrow_mut().hold = true;
@@ -581,26 +607,40 @@ fn needs_reset_breaks_the_device() {
 }
 
 #[test]
-fn wait_for_a_completion_or_time_out() {
-    let (mut w, _) = World::direct(SimVirtio::new(2, V1, 8), 0);
+fn the_interrupt_handler_acknowledges_and_leaves_a_notice() {
+    let (mut w, id) = World::direct(SimVirtio::new(2, V1, 8), 0);
+    let (irq, notice) = w.slots.irq.clone().unwrap();
+    assert_eq!((irq.line(), w.irqs.find("virtio-test")), (LINE, Some(irq.id())));
+    // nothing happened yet: no notice, and an interrupt is not the device's
+    assert_eq!(notice.take(), 0);
+    assert_eq!(w.irqs.run(&mut w.io, LINE.number), Dispatch::Ran(IrqReturn::None));
+    assert_eq!(notice.take(), 0);
+    // the device uses a buffer and raises its interrupt
     w.sim.borrow_mut().hold = true;
     let (io, q) = w.queue();
     q.submit(io, &rd(&[(0x1000, 4)]), 1, 1).unwrap();
     q.submit(io, &rd(&[(0x2000, 4)]), 2, 2).unwrap();
     w.release();
+    assert_eq!(w.sim.borrow().interrupt, mmio::INT_USED_RING);
+    // the handler reads the status, acknowledges it (the device drops its
+    // line) and asks for waiters to be woken; it does not touch the queue
+    let before = w.io.accesses().len();
+    assert_eq!(w.irqs.run(&mut w.io, LINE.number), Dispatch::Ran(IrqReturn::Wake));
+    assert_eq!(w.io.accesses()[before..], [Ev::Read(SLOT + 0x60, Width::W32), Ev::Write(SLOT + 0x64, Width::W32, 1)]);
+    assert_eq!(w.sim.borrow().interrupt, 0);
+    // a configuration change is a cause too; causes add up until taken
+    w.sim.borrow_mut().interrupt = mmio::INT_CONFIG;
+    assert_eq!(w.irqs.run(&mut w.io, LINE.number), Dispatch::Ran(IrqReturn::Wake));
+    assert_eq!(notice.take(), mmio::INT_USED_RING | mmio::INT_CONFIG);
+    assert_eq!(notice.take(), 0, "taken once");
+    // the waiter, told there is news, reads the ring once and finds both
     let (io, q) = w.queue();
-    let (mine, others) = q.wait_for(io, 1, 1_000_000).unwrap();
-    assert_eq!(mine.token, 1);
-    assert_eq!(others.iter().map(|d| d.token).collect::<Vec<_>>(), [2], "other completions are kept");
-
-    q.submit(io, &rd(&[(0x1000, 4)]), 3, 3).unwrap();
-    let (e, others) = q.wait_for(io, 3, 50_000).unwrap_err();
-    assert_eq!(e, DevError::Io);
-    assert!(others.is_empty());
-    assert!(q.is_broken());
-    assert!(io.logged("request timed out"));
-    let (e, _) = q.wait_for(io, 3, 50_000).unwrap_err();
-    assert_eq!(e, DevError::Io);
+    assert_eq!(q.reap(io).unwrap().iter().map(|d| d.token).collect::<Vec<_>>(), [2, 1]);
+    // once the binding ends the handler is gone; a copy of its window kept
+    // anywhere would be dead anyway
+    w.unbind(id).unwrap();
+    assert!(w.irqs.is_empty());
+    assert_eq!(*w.io.events.iter().rfind(|e| matches!(e, Ev::Irq(..))).unwrap(), Ev::Irq(LINE.number, false));
 }
 
 #[test]
@@ -628,10 +668,10 @@ fn interrupt_status_is_acknowledged() {
     let (mut w, _) = World::direct(SimVirtio::new(2, V1, 8), 0);
     let (io, q) = w.queue();
     q.submit(io, &rd(&[(0x1000, 4)]), 1, 1).unwrap();
-    let t = w.slots.transport.as_ref().unwrap();
-    assert_eq!(t.ack_interrupt(&mut w.io).unwrap(), 1);
+    let win = w.slots.transport.as_ref().unwrap().window().clone();
+    assert_eq!(mmio::ack_interrupt(&win, &mut w.io).unwrap(), 1);
     assert_eq!(w.sim.borrow().interrupt, 0);
-    assert_eq!(t.ack_interrupt(&mut w.io).unwrap(), 0);
+    assert_eq!(mmio::ack_interrupt(&win, &mut w.io).unwrap(), 0);
 }
 
 /// A backend that echoes how many bytes it was asked to write.
@@ -654,7 +694,7 @@ fn written_byte_counts_come_back() {
     w.sim.borrow_mut().backend = Box::new(Echo);
     let (io, q) = w.queue();
     q.submit(io, &[Chain { addr: 0x1000, len: 4, writable: false }, Chain { addr: 0x5000, len: 3, writable: true }], 1, 1).unwrap();
-    let done = q.poll(io).unwrap();
+    let done = q.reap(io).unwrap();
     assert_eq!(done[0].written, 3);
     let mut b = [0u8; 3];
     w.io.mem.read(0x5000, &mut b);

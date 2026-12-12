@@ -1,8 +1,8 @@
 //! Interrupt dispatch and the console receive path, on the fake machine.
 
 use super::*;
-use crate::hal::Hal;
-use crate::irq::{self, Raised, Source};
+use crate::hal::IrqChip;
+use crate::irq::{self, Raised};
 use crate::testutil::FAKE_LINES;
 
 fn pollfd(fd: u32, events: u16) -> Vec<u8> {
@@ -26,14 +26,14 @@ fn a_blocked_console_read_wakes_on_the_interrupt_not_on_a_tick<F: TestFrame>() {
     }
     assert!(sim.blocked(1), "timer ticks and scheduler passes do not poll the UART");
     assert_eq!(sim.k.hal.input.len(), 3, "the bytes are still in the UART");
-    assert_eq!((sim.k.irqs.count(Source::Timer), sim.k.irqs.count(Source::Console)), (50, 0));
+    assert_eq!((sim.k.irqs.count("timer"), sim.k.irqs.count("uart")), (50, 0));
     // the UART's interrupt
     sim.k.hal.pending.push_back(Raised::Line(FAKE_LINES.console));
     sim.k.service_irqs(false);
     assert_eq!(sim.woke(1), 3);
     assert_eq!(sim.get(1, buf, 3), b"hi\n");
     assert!(sim.k.hal.input.is_empty(), "the handler emptied the UART");
-    assert_eq!(sim.k.irqs.count(Source::Console), 1);
+    assert_eq!(sim.k.irqs.count("uart"), 1);
     assert_eq!(sim.k.hal.ended.iter().filter(|&&l| l == FAKE_LINES.console).count(), 1, "ended once");
     assert_eq!((sim.k.console_rx.received, sim.k.console_rx.dropped), (3, 0));
     assert!(sim.console().ends_with("hi\r\n"), "echo: {:?}", sim.console());
@@ -65,7 +65,7 @@ fn poll_and_epoll_on_the_console_wake_on_the_interrupt<F: TestFrame>() {
     sim.type_keys(b"\n");
     assert_eq!(sim.woke(1), 1);
     assert_eq!(sim.read(1, 0, 8).unwrap(), b"b\n");
-    assert_eq!(sim.k.irqs.count(Source::Console), 3);
+    assert_eq!(sim.k.irqs.count("uart"), 3);
 }
 
 /// IRQ-1: lines are dispatched by number; a spurious interrupt is counted
@@ -80,7 +80,7 @@ fn interrupts_are_dispatched_by_line<F: TestFrame>() {
     assert!(sim.k.hal.pending.is_empty());
     assert_eq!(sim.k.hal.ended, [timer, 77, console, 77, timer], "every claimed line is ended, in order; the spurious one is not");
     let t = &sim.k.irqs;
-    assert_eq!((t.count(Source::Timer), t.count(Source::Console), t.spurious, t.unknown), (2, 1, 1, 2));
+    assert_eq!((t.count("timer"), t.count("uart"), t.spurious, t.unknown), (2, 1, 1, 2));
     assert!(!sim.k.hal.enabled.contains(&77), "the unknown line is masked");
     assert!(sim.k.hal.enabled.contains(&timer) && sim.k.hal.enabled.contains(&console));
     assert_eq!(sim.console().matches("[mos] irq 77: no handler, line masked").count(), 1, "logged once: {:?}", sim.console());
@@ -102,9 +102,9 @@ fn one_service_call_is_bounded<F: TestFrame>() {
     sim.k.hal.pending.extend(core::iter::repeat_n(Raised::Line(FAKE_LINES.timer), n));
     sim.k.service_irqs(true);
     assert_eq!(sim.k.hal.pending.len(), 5);
-    assert_eq!(sim.k.irqs.count(Source::Timer), irq::MAX_PER_SERVICE as u64);
+    assert_eq!(sim.k.irqs.count("timer"), irq::MAX_PER_SERVICE as u64);
     sim.k.service_irqs(true);
-    assert_eq!((sim.k.hal.pending.len(), sim.k.irqs.count(Source::Timer)), (0, n as u64));
+    assert_eq!((sim.k.hal.pending.len(), sim.k.irqs.count("timer")), (0, n as u64));
     assert_eq!(sim.k.irqs.spurious, 0);
 }
 
@@ -159,7 +159,7 @@ fn proc_interrupts_reports_the_counters<F: TestFrame>() {
     sim.k.service_irqs(true);
     let text = String::from_utf8(sim.slurp(1, "/proc/interrupts")).unwrap();
     let want = format!(
-        "           CPU0\n{:>3}: {:>10}  timer\n{:>3}: {:>10}  uart\nSPU: {:>10}  spurious\nUNK: {:>10}  unknown\nRXB: {:>10}  uart bytes received\nRXD: {:>10}  uart bytes dropped\n",
+        "           CPU0\n{:>3}: {:>10}  level  timer\n{:>3}: {:>10}  level  uart\nSPU: {:>10}  spurious\nUNK: {:>10}  unknown\nRXB: {:>10}  uart bytes received\nRXD: {:>10}  uart bytes dropped\n",
         FAKE_LINES.timer, 1, FAKE_LINES.console, 2, 1, 1, 8, 0
     );
     assert_eq!(text, want);
@@ -180,7 +180,7 @@ fn without_the_console_interrupt_there_is_no_input<F: TestFrame>() {
         sim.advance(1_000_000);
     }
     assert!(sim.blocked(1));
-    assert_eq!((sim.k.irqs.count(Source::Console), sim.k.irqs.count(Source::Timer), sim.k.hal.input.len()), (0, 20, 6));
+    assert_eq!((sim.k.irqs.count("uart"), sim.k.irqs.count("timer"), sim.k.hal.input.len()), (0, 20, 6));
 }
 
 /// IRQ-5: preemption follows the clock, whichever line interrupted: a thread

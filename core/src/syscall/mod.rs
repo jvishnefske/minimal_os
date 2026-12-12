@@ -4,6 +4,7 @@
 //! dispatches. A call this kernel does not implement returns `ENOSYS` and is
 //! logged once on the console with its arguments: that log is the to-do list.
 
+pub mod blk;
 mod fs;
 mod io;
 mod mm;
@@ -177,8 +178,9 @@ impl<H: Hal> Kernel<H> {
             Sys::Truncate => self.sys_truncate(tid, a[0], a[1]),
             Sys::Fallocate => self.sys_fallocate(tid, fd, a[1], a[2], a[3]),
             // The filesystem lives in memory: there is nothing to flush, so
-            // these succeed as they do on Linux's tmpfs.
-            Sys::Fsync | Sys::Fdatasync => self.ofd_of(tid, fd).map(|_| 0).map_err(Into::into),
+            // these succeed as they do on Linux's tmpfs. A block device has
+            // a write cache to flush.
+            Sys::Fsync | Sys::Fdatasync => self.sys_fsync(tid, fd),
             Sys::Sync => Ok(0),
             // only a signal ends this call (with EINTR)
             Sys::Pause => self.block(None),

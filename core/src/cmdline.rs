@@ -23,8 +23,14 @@ pub struct Cmdline {
     pub semihosting_exit: bool,
     /// `mos.trace=1`: log every syscall on the console.
     pub trace: bool,
-    /// `mos.blktest=1`: exercise every block device at boot.
-    pub blk_test: bool,
+    /// `mos.ramdisk=KIB`: add a RAM disk of that many KiB as the next
+    /// block device (`/dev/blkN`).
+    pub ramdisk: Option<u64>,
+    /// `mos.irq_off=NAME`: leave the interrupt line registered under NAME
+    /// (as `/proc/interrupts` shows it) masked at the controller. Whatever
+    /// waits for that device then waits for ever: the QEMU tests use it as
+    /// the negative control that shows block I/O is interrupt driven.
+    pub irq_off: Option<String>,
     /// `mos.console_irq=off`: leave the console receive interrupt disabled.
     /// Console input is then never delivered (there is no polling
     /// fallback); the QEMU tests use it as the negative control that shows
@@ -78,9 +84,14 @@ impl Cmdline {
                 match opt {
                     "exit=semihosting" => c.semihosting_exit = true,
                     "trace=1" => c.trace = true,
-                    "blktest=1" => c.blk_test = true,
                     "console_irq=off" => c.no_console_irq = true,
-                    _ => {}
+                    _ => {
+                        if let Some(kib) = opt.strip_prefix("ramdisk=") {
+                            c.ramdisk = kib.parse().ok();
+                        } else if let Some(name) = opt.strip_prefix("irq_off=") {
+                            c.irq_off = Some(name.into());
+                        }
+                    }
                 }
             } else if w.split_once('=').is_some_and(|(k, _)| !k.is_empty() && !k.contains('.')) {
                 c.env.push(w);
@@ -100,8 +111,11 @@ mod tests {
         assert_eq!(c.init.as_deref(), Some("/bin/mos-run"));
         assert_eq!(c.args, ["/bin/args-env", "one", "two words"]);
         assert_eq!(c.env, ["console=ttyS0", "HOME=/from/env"]);
-        assert!(c.trace && !c.semihosting_exit && !c.blk_test);
-        assert!(Cmdline::parse("mos.blktest=1").blk_test);
+        assert!(c.trace && !c.semihosting_exit);
+        assert_eq!((c.ramdisk, c.irq_off), (None, None));
+        let c = Cmdline::parse("mos.ramdisk=32 mos.irq_off=virtio0");
+        assert_eq!((c.ramdisk, c.irq_off.as_deref()), (Some(32), Some("virtio0")));
+        assert_eq!(Cmdline::parse("mos.ramdisk=lots").ramdisk, None);
     }
 
     #[test]

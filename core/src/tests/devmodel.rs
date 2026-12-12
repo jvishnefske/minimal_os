@@ -12,7 +12,8 @@ use crate::dev::{
     BindCx, Bound, DevError, DevId, DevResult, DeviceModel, DmaBuf, Driver, Env, Id, Identity, IrqHandle, RegWindow, Released, Resource, State, UnbindCx,
 };
 use crate::fdt::build::{Node as DtNode, blob};
-use crate::hal::{Barrier, IrqSpec, PhysMem, Width};
+use crate::hal::{Barrier, DevIo, IrqSpec, PhysMem, Width};
+use crate::irq::{Dispatch, IrqError, IrqReturn, Line, Table, Trigger};
 use crate::mm::{FrameAlloc, PAGE};
 
 /// Subsystems for the tests: a place where a driver can stash handles, and a
@@ -20,6 +21,7 @@ use crate::mm::{FrameAlloc, PAGE};
 #[derive(Default)]
 struct Stash {
     windows: Vec<RegWindow>,
+    irqs: Vec<IrqHandle>,
     seen: Vec<String>,
 }
 
@@ -70,6 +72,7 @@ fn driver(
 
 struct World {
     io: H,
+    irqs: Table<H>,
     frames: FrameAlloc,
     stash: Stash,
     model: DeviceModel<H, Stash>,
@@ -79,10 +82,10 @@ impl World {
     fn new(windows: &[(u64, u64)]) -> Self {
         let mut frames = FrameAlloc::new(0x8000_0000, 0x8000_0000 + 64 * PAGE);
         frames.add_free(0x8000_0000, 0x8000_0000 + 64 * PAGE);
-        World { io: FakeDevHal::with_windows(windows), frames, stash: Stash::default(), model: DeviceModel::new() }
+        World { io: FakeDevHal::with_windows(windows), irqs: Table::default(), frames, stash: Stash::default(), model: DeviceModel::new() }
     }
     fn env(&mut self) -> (&mut DeviceModel<H, Stash>, Env<'_, H, Stash>) {
-        (&mut self.model, Env { io: &mut self.io, frames: &mut self.frames, subsys: &mut self.stash })
+        (&mut self.model, Env { io: &mut self.io, frames: &mut self.frames, irqs: &mut self.irqs, subsys: &mut self.stash })
     }
     fn add(&mut self, name: &str, compat: &[&str], resources: Vec<Resource>) -> DevId {
         let (m, mut env) = self.env();
@@ -268,6 +271,9 @@ fn a_late_driver_binds_unbound_records_and_failures_stay_unbound() {
 }
 
 const WIN: (u64, u64) = (0x0900_0000, 0x1000);
+/// The line the fake machine's irq domain makes of the UART's specifier
+/// (shared interrupt 1, active high level).
+const UART_LINE: Line = Line { number: 33, trigger: Trigger::Level };
 
 fn uart(w: &mut World) -> DevId {
     let irq = IrqSpec::new(&[0, 1, 4]).unwrap();
@@ -283,8 +289,7 @@ fn a_failed_bind_releases_everything_in_reverse_order() {
     w.register(driver("leaky", PL011, move |cx| {
         let win = cx.window(0)?;
         let dma = cx.dma(512)?;
-        let irq = cx.irq(1)?;
-        cx.irq_handler(&irq, Box::new(|_| {}))?;
+        cx.request_irq(1, "leaky", Box::new(|_| IrqReturn::Handled))?;
         win.write(cx.io(), 0, Width::W32, 1)?;
         *k.borrow_mut() = Some((win, dma));
         Err(DevError::BindFailed("late failure"))
@@ -293,8 +298,9 @@ fn a_failed_bind_releases_everything_in_reverse_order() {
     assert_eq!(w.state(id), State::Unbound);
     let r = w.model.last_release();
     let Released::Dma(pa) = r[1] else { panic!("{r:?}") };
-    assert_eq!(r, [Released::IrqOff(IrqSpec::new(&[0, 1, 4]).unwrap()), Released::Dma(pa), Released::Window(WIN.0)]);
+    assert_eq!(r, [Released::IrqOff(UART_LINE.number), Released::Dma(pa), Released::Window(WIN.0)]);
     assert_eq!(w.frames.free_frames(), free);
+    assert!(w.irqs.is_empty(), "the handler of the failed attempt is out of the dispatch table");
     // the handles from the failed attempt are dead
     let (win, dma) = kept.borrow_mut().take().unwrap();
     let before = w.io.events.len();
@@ -321,7 +327,7 @@ fn unbind_cuts_off_handles_quiesces_then_releases() {
     let log: Rc<RefCell<Vec<String>>> = Rc::default();
     let l = log.clone();
     w.register(driver("uart", PL011, move |cx| {
-        let h = Handles { win: cx.window(0)?, dma: cx.dma(64)?, irq: cx.irq(1)? };
+        let h = Handles { win: cx.window(0)?, dma: cx.dma(64)?, irq: cx.request_irq(1, "uart", Box::new(|_| IrqReturn::Handled))? };
         cx.subsys().windows.push(h.win.clone());
         let l = l.clone();
         let mut h = Some(h);
@@ -344,8 +350,7 @@ fn unbind_cuts_off_handles_quiesces_then_releases() {
     // the driver's error is reported, but everything is released anyway
     assert_eq!(w.unbind(id), Err(DevError::Io));
     assert_eq!(*log.borrow(), ["Unbinding Err(Gone) Err(Gone) Err(Gone)", "Ok(0) Ok(())"]);
-    let irq = IrqSpec::new(&[0, 1, 4]).unwrap();
-    assert_eq!(w.io.events, [Ev::Write(WIN.0 + 0x30, Width::W32, 0), Ev::Read(WIN.0 + 0x30, Width::W32), Ev::Irq(irq, false)]);
+    assert_eq!(w.io.events, [Ev::Write(WIN.0 + 0x30, Width::W32, 0), Ev::Read(WIN.0 + 0x30, Width::W32), Ev::Irq(UART_LINE.number, false)]);
     assert!(w.io.logged("device uart: unbind reported Io; releasing anyway"));
     assert_eq!(w.state(id), State::Unbound);
     assert_eq!(w.model.last_release().len(), 3);
@@ -367,7 +372,7 @@ fn windows_are_granted_once_and_accesses_are_checked() {
         g.borrow_mut().push(win.as_ref().map(|_| ()).map_err(|e| *e));
         g.borrow_mut().push(cx.window(0).map(|_| ()));
         g.borrow_mut().push(cx.window(1).map(|_| ()));
-        g.borrow_mut().push(cx.irq(0).map(|_| ()));
+        g.borrow_mut().push(cx.request_irq(0, "x", Box::new(|_| IrqReturn::None)).map(|_| ()));
         g.borrow_mut().push(cx.delegated(0).map(|_| ()));
         if let Ok(win) = win {
             let io = cx.io();
@@ -497,35 +502,77 @@ fn interrupt_handlers_run_while_bound_and_are_removed_before_release() {
     let hits = Rc::new(RefCell::new(0));
     let h = hits.clone();
     w.register(driver("irq", PL011, move |cx| {
-        let irq = cx.irq(1)?;
-        irq.set_enabled(cx.io(), true)?;
         let h = h.clone();
-        cx.irq_handler(&irq, Box::new(move |_| *h.borrow_mut() += 1))?;
-        assert_eq!(cx.irq_handler(&irq, Box::new(|_| {})), Err(DevError::AlreadyGranted));
+        let irq = cx.request_irq(
+            1,
+            "pl011",
+            Box::new(move |io: &mut H| {
+                *h.borrow_mut() += 1;
+                io.log(format_args!("in the handler"));
+                IrqReturn::Handled
+            }),
+        )?;
+        // resolved by the machine's irq domain, trigger mode included
+        assert_eq!(irq.line(), UART_LINE);
+        // the line is taken now: a second request for it is refused, and
+        // the line's configuration is not touched for it
+        assert_eq!(cx.request_irq(1, "again", Box::new(|_| IrqReturn::None)).map(|_| ()), Err(DevError::Irq(IrqError::Busy)));
+        irq.set_enabled(cx.io(), true)?;
         let stray = IrqHandle::clone(&irq);
-        assert_eq!(stray.spec(), irq.spec());
+        assert_eq!((stray.id(), stray.line()), (irq.id(), irq.line()));
+        cx.subsys().irqs.push(stray);
         Ok(plain())
     }));
     let id = uart(&mut w);
-    let spec = IrqSpec::new(&[0, 1, 4]).unwrap();
-    assert!(w.model.dispatch_irq(&mut w.io, spec));
-    assert!(!w.model.dispatch_irq(&mut w.io, IrqSpec::new(&[0, 2, 4]).unwrap()));
+    assert_eq!(w.io.events, [Ev::IrqConfig(UART_LINE), Ev::Irq(UART_LINE.number, true)], "configured from the specifier once, then unmasked");
+    // the handler is in the dispatch table: that is where interrupts go
+    assert_eq!(w.irqs.find("pl011"), Some(w.stash.irqs[0].id()));
+    assert_eq!(w.irqs.run(&mut w.io, UART_LINE.number), Dispatch::Ran(IrqReturn::Handled));
+    assert_eq!(w.irqs.run(&mut w.io, UART_LINE.number + 1), Dispatch::Unowned);
     assert_eq!(*hits.borrow(), 1);
+    assert!(w.io.logged("in the handler"), "the handler was given the machine");
     w.unbind(id).unwrap();
-    assert_eq!(*w.io.events.last().unwrap(), Ev::Irq(spec, false));
-    assert!(!w.model.dispatch_irq(&mut w.io, spec));
+    // masked and removed, before anything else is released
+    assert_eq!(*w.io.events.last().unwrap(), Ev::Irq(UART_LINE.number, false));
+    assert_eq!(w.model.last_release()[0], Released::IrqOff(UART_LINE.number));
+    assert!(w.irqs.is_empty());
+    assert_eq!(w.irqs.run(&mut w.io, UART_LINE.number), Dispatch::Unowned);
     assert_eq!(*hits.borrow(), 1);
-    // without routing, enabling is reported as unsupported
-    w.io.irq_routing = false;
+    // the handle a driver left somewhere is dead with its binding
+    let n = w.io.events.len();
+    assert_eq!(w.stash.irqs[0].set_enabled(&mut w.io, true), Err(DevError::Gone));
+    assert_eq!(w.io.events.len(), n, "a dead handle touches nothing");
+}
+
+#[test]
+fn an_interrupt_the_machine_cannot_provide_is_refused_and_leaves_nothing_behind() {
+    let mut w = World::new(&[WIN]);
     static ANY: &[Id] = &[Id::Compatible("x,irq")];
-    w.register(driver("norouting", ANY, |cx| {
-        let irq = cx.irq(0)?;
-        assert_eq!(irq.set_enabled(cx.io(), true), Err(DevError::Unsupported));
-        assert_eq!(cx.irq_handler(&IrqHandle::clone(&irq), Box::new(|_| {})), Ok(()));
+    let seen: Rc<RefCell<Vec<DevResult<()>>>> = Rc::default();
+    let s = seen.clone();
+    w.register(driver("asks", ANY, move |cx| {
+        for i in 0..4 {
+            s.borrow_mut().push(cx.request_irq(i, "x", Box::new(|_| IrqReturn::None)).map(|_| ()));
+        }
         Ok(plain())
     }));
-    let other = w.add("x", &["x,irq"], vec![Resource::Irq(IrqSpec::new(&[7]).unwrap())]);
+    // what the irq domain cannot translate: the wrong shape, a specifier
+    // addressed to another controller, an invalid trigger type; and no
+    // resource at all
+    let specs = [IrqSpec::new(&[7]).unwrap(), IrqSpec::new(&[0, 1, 4]).unwrap().with_parent(5), IrqSpec::new(&[0, 1, 8]).unwrap()];
+    let other = w.add("x", &["x,irq"], specs.into_iter().map(Resource::Irq).collect());
     assert_eq!(w.state(other), State::Bound);
+    let no = |e| Err(DevError::Irq(e));
+    assert_eq!(*seen.borrow(), [no(IrqError::BadSpec), no(IrqError::NoDomain), no(IrqError::BadTrigger), Err(DevError::OutOfRange)]);
+    assert!(w.irqs.is_empty());
+    assert!(w.io.events.is_empty(), "nothing was configured or unmasked");
+    // a controller that cannot give the line its trigger mode: the handler
+    // registered a moment before is taken out again
+    w.io.refuse_config = true;
+    seen.borrow_mut().clear();
+    w.add("y", &["x,irq"], vec![Resource::Irq(IrqSpec::new(&[0, 1, 4]).unwrap())]);
+    assert_eq!(seen.borrow()[0], no(IrqError::BadTrigger));
+    assert!(w.irqs.is_empty());
     assert!(IrqSpec::new(&[1, 2, 3, 4, 5]).is_none());
 }
 

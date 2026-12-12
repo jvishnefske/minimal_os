@@ -25,6 +25,7 @@ use core::fmt::Write;
 
 use mos_core::arch::{Trap, UserFrame};
 use mos_core::cmdline::Cmdline;
+use mos_core::dev::platform::DeviceTree;
 use mos_core::kernel::{Kernel, Next};
 use mos_core::mm::{FrameAlloc, plan};
 
@@ -103,11 +104,17 @@ pub fn kmain(info: &BootInfo) -> ! {
         _ => &[],
     };
     let semihosting = cmdline.semihosting_exit;
-    let mut machine = Machine::new();
-    if let Some(dtb) = info.dtb {
-        devices::boot(&mut machine, &mut frames, dtb, info.ram, &cmdline);
-    }
+    // The machine's devices, from firmware where the platform has a
+    // description: first the ones the machine layer drives itself (the
+    // interrupt controller, the timer, the console), then everything else,
+    // for the driver model.
+    let tree = info.dtb.and_then(DeviceTree::parse);
+    let mut machine = Machine::new(arch::init_platform(tree.as_ref()));
+    let nodes = tree.as_ref().map(|tree| devices::discover(&mut machine, tree, info.ram)).unwrap_or_default();
     let mut k = Kernel::new(machine, frames, info.kernel_root);
+    if !nodes.is_empty() {
+        k.add_devices(nodes);
+    }
     if let Err(e) = k.boot(initrd, &cmdline) {
         klog!("panic: cannot start init: errno {}", e.0);
         arch::shutdown(125, semihosting);
@@ -142,6 +149,8 @@ pub fn kmain(info: &BootInfo) -> ! {
                 k.service_irqs(false);
             }
             Next::Shutdown(code) => {
+                // every driver quiesces its device before the power goes
+                k.shutdown_devices();
                 klog!("power off: exit status {code}");
                 arch::shutdown(code, semihosting);
             }

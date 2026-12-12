@@ -1,7 +1,7 @@
 //! What the portable core needs from the machine.
 
 use crate::arch::UserFrame;
-use crate::irq::{Lines, Raised};
+use crate::irq::{IrqError, Line, Raised};
 
 /// Access to physical memory through the kernel's linear mapping.
 ///
@@ -28,9 +28,33 @@ pub trait PhysMem {
     }
 }
 
-/// The machine underneath the kernel: console, clocks, the interrupt
-/// controller and physical memory.
-pub trait Hal: PhysMem {
+/// The machine's interrupt controller and its irq domain. There is one
+/// controller, and this is the only way to it: the kernel's dispatch loop,
+/// the built-in sources and the driver model all enable, claim and end lines
+/// through these five operations.
+pub trait IrqChip {
+    /// The irq domain: translate a firmware interrupt specifier into a line
+    /// of this controller and the trigger mode the specifier asks for.
+    fn irq_resolve(&self, spec: &IrqSpec) -> Result<Line, IrqError>;
+    /// Program `line`'s trigger mode, and whatever else the controller
+    /// needs before the line can be enabled (priority, target CPU). The
+    /// line stays masked.
+    fn irq_configure(&mut self, line: Line) -> Result<(), IrqError>;
+    /// Unmask or mask `line` at the interrupt controller.
+    fn irq_set_enabled(&mut self, line: u32, on: bool);
+    /// The next pending interrupt, acknowledged at the controller; `None`
+    /// when nothing is pending. A [`Raised::Line`] must be finished with
+    /// [`IrqChip::irq_end`] before the controller offers the next one.
+    fn irq_claim(&mut self) -> Option<Raised>;
+    /// End of interrupt for a claimed `line` (for the timer line this also
+    /// arms the next tick where the timer needs that).
+    fn irq_end(&mut self, line: u32);
+}
+
+/// The machine underneath the kernel: what drivers need ([`DevIo`]), the
+/// console, the clocks and the two interrupt sources the machine layer
+/// drives itself.
+pub trait Hal: DevIo + 'static {
     /// The register frame of this machine's user mode.
     type Frame: UserFrame;
 
@@ -42,17 +66,11 @@ pub trait Hal: PhysMem {
     fn console_read(&mut self) -> Option<u8>;
     /// Make the console UART interrupt when it has received bytes (or stop).
     fn console_rx_irq(&mut self, on: bool);
-    /// The interrupt lines of the built-in sources.
-    fn irq_lines(&self) -> Lines;
-    /// The next pending interrupt, acknowledged at the controller; `None`
-    /// when nothing is pending. A [`Raised::Line`] must be finished with
-    /// [`Hal::irq_end`] before the controller offers the next one.
-    fn irq_claim(&mut self) -> Option<Raised>;
-    /// End of interrupt for a claimed `line` (for the timer line this also
-    /// arms the next tick where the timer needs that).
-    fn irq_end(&mut self, line: u32);
-    /// Unmask or mask `line` at the interrupt controller.
-    fn irq_set_enabled(&mut self, line: u32, on: bool);
+    /// The scheduler tick's interrupt, as firmware describes it.
+    fn timer_irq(&self) -> IrqSpec;
+    /// The console UART's interrupt, as firmware describes it; `None` when
+    /// firmware names none (the console then has no input).
+    fn console_irq(&self) -> Option<IrqSpec>;
     /// Nanoseconds since boot, monotonic.
     fn now_ns(&self) -> u64;
     /// Wall-clock time at boot, in nanoseconds since the Unix epoch.
@@ -107,8 +125,8 @@ pub enum Barrier {
 
 /// An interrupt specifier as the platform's firmware describes it: the
 /// cells of a device-tree `interrupts` entry and the interrupt controller
-/// they are addressed to. Only that controller can say which of its lines
-/// the cells name.
+/// they are addressed to. Only that controller's irq domain
+/// ([`IrqChip::irq_resolve`]) can say which line it names.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct IrqSpec {
     /// the specifier's cells; the first `len` are valid
@@ -142,10 +160,10 @@ impl IrqSpec {
 
 /// The privileged primitives device drivers need (clean-room spec 01,
 /// DM-2): register accesses with device-memory semantics, barriers, a
-/// clock, interrupt-line control and a log. Every register access must lie
+/// clock, the interrupt controller and a log. Every register access must lie
 /// inside a window the platform declared as device memory; the HAL refuses
 /// anything else.
-pub trait DevIo: PhysMem {
+pub trait DevIo: PhysMem + IrqChip {
     /// Read the register at physical address `pa`; `None` if the access is
     /// not inside a declared device window.
     fn mmio_read(&mut self, pa: u64, width: Width) -> Option<u64>;
@@ -155,12 +173,6 @@ pub trait DevIo: PhysMem {
     fn barrier(&mut self, kind: Barrier);
     /// Nanoseconds since boot, monotonic (the same clock as [`Hal::now_ns`]).
     fn clock_ns(&self) -> u64;
-    /// Enable or disable an interrupt line; `false` when the platform has
-    /// no interrupt routing for it yet (the first version polls).
-    fn irq_set_enabled(&mut self, irq: IrqSpec, on: bool) -> bool {
-        let _ = (irq, on);
-        false
-    }
     /// A kernel log line from the driver layer.
     fn log(&mut self, args: core::fmt::Arguments);
 }

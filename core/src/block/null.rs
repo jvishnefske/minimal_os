@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The null device (BL-15): reads return zeros, writes are discarded,
-//! flush succeeds. For tests it can hold completions for some polls,
-//! complete newest first, and fail chosen requests.
+//! flush succeeds. For tests it can hold completions back for a number
+//! of reaps, complete newest first, and fail chosen requests.
 
 use alloc::vec::Vec;
 
@@ -20,7 +20,7 @@ pub enum Match {
 
 struct Pending {
     req: Request,
-    polls: u32,
+    reaps: u32,
     status: Status,
 }
 
@@ -38,18 +38,18 @@ pub struct NullDevice {
 
 impl NullDevice {
     /// A null device with this geometry, holding up to `max_in_flight`
-    /// requests, completing each at the first poll after it starts.
+    /// requests, completing each at the first reap after it starts.
     pub fn new(geometry: Geometry, max_in_flight: usize) -> Self {
         NullDevice { geometry, max_in_flight, delay: 0, newest_first: false, rules: Vec::new(), pending: Vec::new(), seq: 0, stopped: false }
     }
 
-    /// Complete each request only after `polls` further polls.
-    pub fn delay(mut self, polls: u32) -> Self {
-        self.delay = polls;
+    /// Complete each request only after `reaps` further reaps.
+    pub fn delay(mut self, reaps: u32) -> Self {
+        self.delay = reaps;
         self
     }
 
-    /// Hand out completions ready at the same poll newest first, so they
+    /// Hand out completions ready at the same reap newest first, so they
     /// come back out of submission order.
     pub fn newest_first(mut self) -> Self {
         self.newest_first = true;
@@ -102,18 +102,18 @@ impl<H: DevIo> Backend<H> for NullDevice {
                 }
             }
         }
-        self.pending.push(Pending { req, polls: self.delay, status });
+        self.pending.push(Pending { req, reaps: self.delay, status });
         Ok(())
     }
 
-    fn poll(&mut self, _io: &mut H) -> Vec<Completion> {
+    fn reap(&mut self, _io: &mut H) -> Vec<Completion> {
         let mut ready = Vec::new();
         let mut keep = Vec::new();
         for mut p in self.pending.drain(..) {
-            if p.polls == 0 {
+            if p.reaps == 0 {
                 ready.push(Completion { token: p.req.token, status: p.status, segs: p.req.segs });
             } else {
-                p.polls -= 1;
+                p.reaps -= 1;
                 keep.push(p);
             }
         }

@@ -2,6 +2,12 @@
 //! The virtio block driver (BL-17 to BL-21) on the virtio-mmio transport
 //! (spec 02).
 //!
+//! Completion is by interrupt only. The device's interrupt handler
+//! (installed by [`Transport::interrupt`]) acknowledges the interrupt
+//! status and leaves a [`Notice`]; [`VirtioBlk`]'s `reap` reads the used
+//! ring when there is a notice and reports nothing when there is none, so a
+//! request cannot complete unless the interrupt was delivered.
+//!
 //! Wire format from the "Block Device" chapter of VIRTIO 1.2: device type
 //! 2; feature bits read-only (5), block size (6) and flush (9); the
 //! configuration space starts with the capacity in 512-byte sectors (64
@@ -11,12 +17,14 @@
 //! flush 4. Status values: OK 0, I/O error 1, unsupported 2.
 
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::vec::Vec;
 
 use super::{Backend, BlockDev, BlockId, Buffer, Completion, Geometry, HasBlock, Op, Refusal, Request, SECTOR, Status, valid_block_size};
-use crate::dev::{BindCx, Bound, DevError, DevResult, DmaBuf, Driver, Id, Quiesce, UnbindCx};
+use crate::dev::{BindCx, Bound, DevError, DevResult, DmaBuf, Driver, Id, IrqHandle, Quiesce, Resource, UnbindCx};
 use crate::hal::{DevIo, Width};
 use crate::mm::PAGE;
+use crate::virtio::mmio::Notice;
 use crate::virtio::queue::{Chain, Done};
 use crate::virtio::{SplitQueue, Transport, bit, device_type};
 
@@ -92,6 +100,8 @@ struct Pending {
 /// One virtio block device: the block layer's backend.
 pub struct VirtioBlk {
     transport: Transport,
+    /// what the interrupt handler has seen since the used ring was read
+    notice: Notice,
     queue: SplitQueue<Pending>,
     slots: DmaBuf,
     free_slots: Vec<usize>,
@@ -191,11 +201,13 @@ impl<H: DevIo> Backend<H> for VirtioBlk {
         }
     }
 
-    fn poll(&mut self, io: &mut H) -> Vec<Completion> {
-        if self.broken {
+    fn reap(&mut self, io: &mut H) -> Vec<Completion> {
+        // no interrupt, no news: the used ring is read only on the
+        // device's say-so (VM-17)
+        if self.broken || self.notice.take() == 0 {
             return Vec::new();
         }
-        let done = self.queue.poll(io).unwrap_or_default();
+        let done = self.queue.reap(io).unwrap_or_default();
         let mut out: Vec<Completion> = done.into_iter().map(|d| self.finish(io, d)).collect();
         if self.queue.is_broken() {
             out.extend(self.fail_all(io, None, Status::Io));
@@ -231,6 +243,8 @@ struct BlkBound {
 
 /// What bind sets up after feature negotiation.
 struct Parts {
+    irq: IrqHandle,
+    notice: Notice,
     queue: SplitQueue<Pending>,
     slots: DmaBuf,
     pool: Vec<DmaBuf>,
@@ -239,6 +253,10 @@ struct Parts {
 }
 
 fn setup<H: DevIo + 'static, S>(t: &mut Transport, cx: &mut BindCx<'_, H, S>) -> DevResult<Parts> {
+    // nothing polls the device: without its interrupt it cannot be driven
+    let res = cx.record().resources.iter().position(|r| matches!(r, Resource::Irq(_))).ok_or(DevError::BindFailed("no interrupt"))?;
+    let name = format!("virtio{}", cx.record().bus_index);
+    let (irq, notice) = t.interrupt(cx, res, &name)?;
     let has_bs = t.has(F_BLK_SIZE);
     let (sectors, bs) = t.config_consistent(cx.io(), |io, c| {
         let cap = c.field(io, CFG_CAPACITY, Width::W64)?;
@@ -267,7 +285,10 @@ fn setup<H: DevIo + 'static, S>(t: &mut Transport, cx: &mut BindCx<'_, H, S>) ->
     if max_in_flight == 0 {
         return Err(DevError::Unsupported);
     }
-    Ok(Parts { queue, slots, pool, geometry, max_in_flight })
+    // the line before the device: once the driver is ready the device may
+    // interrupt, and an edge on a masked line could be lost
+    irq.set_enabled(cx.io(), true)?;
+    Ok(Parts { irq, notice, queue, slots, pool, geometry, max_in_flight })
 }
 
 impl<H: DevIo + 'static, S: HasBlock<H>> Driver<H, S> for VirtioBlkDriver {
@@ -293,9 +314,10 @@ impl<H: DevIo + 'static, S: HasBlock<H>> Driver<H, S> for VirtioBlkDriver {
             t.fail(cx.io());
             return Err(e);
         }
-        let g = p.geometry;
+        let (g, line) = (p.geometry, p.irq.line());
         let blk = VirtioBlk {
             transport: t,
+            notice: p.notice,
             queue: p.queue,
             slots: p.slots,
             free_slots: (0..p.max_in_flight).rev().collect(),
@@ -308,11 +330,13 @@ impl<H: DevIo + 'static, S: HasBlock<H>> Driver<H, S> for VirtioBlkDriver {
         let id = subsys.block().register(BlockDev::new(Box::new(blk)));
         let name = subsys.block().name(id).unwrap_or_default();
         io.log(format_args!(
-            "virtio-blk: {name}: {} sectors, block size {}{}{}",
+            "virtio-blk: {name}: {} sectors, block size {}{}{}, irq {} ({})",
             g.sectors,
             g.block_size,
             if g.read_only { ", read-only" } else { "" },
-            if g.volatile_cache { ", write cache" } else { "" }
+            if g.volatile_cache { ", write cache" } else { "" },
+            line.number,
+            line.trigger.name()
         ));
         Ok(Box::new(BlkBound { id }))
     }
