@@ -45,3 +45,7 @@ std-harness-host arch:
 # the middleware multicall binary as PID 1 (mw: path of the static executable)
 mw-test arch mw: (build arch)
     scripts/mw-test.sh {{arch}} {{mw}}
+
+# list the permissively licensed Rust files of a Linux kernel tag or tree (docs/kernel-rust/TAG)
+kernel-rust src="v7.3":
+    scripts/kernel-rust-inventory.sh {{src}}

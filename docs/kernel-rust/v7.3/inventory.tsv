@@ -1,0 +1,147 @@
+path	group	kind	lines	code_lines	unsafe	bindings	spdx	licence_class	maintainers	kernel_deps
+drivers/android/binder/netlink.rs	drivers/android/binder	driver	117	79	0	0	((GPL-2.0 WITH Linux-syscall-note) OR BSD-3-Clause)	dual	ANDROID DRIVERS	alloc,module,net,prelude,uapi
+drivers/gpu/drm/drm_panic_qr.rs	drivers/gpu/drm	driver	1016	787	5	0	MIT	permissive	DRM PANIC QR CODE	ffi,prelude
+drivers/gpu/drm/tyr/driver.rs	drivers/gpu/drm/tyr	driver	237	178	2	0	GPL-2.0 or MIT	dual	ARM MALI TYR DRM DRIVER	clk,declare_drm_ioctls,device,dma,drm,io,new_mutex,of,of_device_table,platform,prelude,regulator,sizes,sync,time
+drivers/gpu/drm/tyr/file.rs	drivers/gpu/drm/tyr	driver	65	54	0	0	GPL-2.0 or MIT	dual	ARM MALI TYR DRM DRIVER	drm,prelude,uaccess,uapi
+drivers/gpu/drm/tyr/fw.rs	drivers/gpu/drm/tyr	driver	321	245	0	0	GPL-2.0 or MIT	dual	ARM MALI TYR DRM DRIVER	device,drm,firmware,io,num,prelude,register,str,sync,time
+drivers/gpu/drm/tyr/fw/parser.rs	drivers/gpu/drm/tyr	driver	588	418	0	0	GPL-2.0 or MIT	dual	ARM MALI TYR DRM DRIVER	bits,device,prelude,sizes
+drivers/gpu/drm/tyr/gem.rs	drivers/gpu/drm/tyr	driver	160	107	0	0	GPL-2.0 or MIT	dual	ARM MALI TYR DRM DRIVER	drm,prelude,sync
+drivers/gpu/drm/tyr/gpu.rs	drivers/gpu/drm/tyr	driver	175	138	1	0	GPL-2.0 or MIT	dual	ARM MALI TYR DRM DRIVER	device,io,prelude,time,transmute,uapi
+drivers/gpu/drm/tyr/mmu.rs	drivers/gpu/drm/tyr	driver	120	77	0	0	GPL-2.0 or MIT	dual	ARM MALI TYR DRM DRIVER	device,new_mutex,prelude,sync
+drivers/gpu/drm/tyr/mmu/address_space.rs	drivers/gpu/drm/tyr	driver	511	333	1	0	GPL-2.0 or MIT	dual	ARM MALI TYR DRM DRIVER	device,error,io,iommu,num,prelude,sizes,sync,time
+drivers/gpu/drm/tyr/regs.rs	drivers/gpu/drm/tyr	driver	1779	1094	0	0	GPL-2.0 or MIT	dual	ARM MALI TYR DRM DRIVER	num,prelude,register,uapi
+drivers/gpu/drm/tyr/slot.rs	drivers/gpu/drm/tyr	driver	404	231	0	0	GPL-2.0 or MIT	dual	ARM MALI TYR DRM DRIVER	prelude,sync,warn_on
+drivers/gpu/drm/tyr/tyr.rs	drivers/gpu/drm/tyr	driver	26	17	0	0	GPL-2.0 or MIT	dual	ARM MALI TYR DRM DRIVER	module_platform_driver
+drivers/gpu/drm/tyr/vm.rs	drivers/gpu/drm/tyr	driver	950	666	2	0	GPL-2.0 or MIT	dual	ARM MALI TYR DRM DRIVER	device,drm,fmt,impl_flags,io,iommu,new_mutex,prelude,sizes,sync,uapi
+rust/kernel/drm/device.rs	rust/kernel/drm	kernel-crate	588	304	46	17	GPL-2.0 OR MIT	dual	DRM DRIVERS	alloc,bindings,container_of,device,error,module,prelude,str,sync,types,workqueue
+rust/kernel/drm/driver.rs	rust/kernel/drm	kernel-crate	226	129	14	22	GPL-2.0 OR MIT	dual	DRM DRIVERS	bindings,device,error,prelude,sync
+rust/kernel/drm/file.rs	rust/kernel/drm	kernel-crate	103	52	10	7	GPL-2.0 OR MIT	dual	DRM DRIVERS	bindings,prelude,types
+rust/kernel/drm/gem/mod.rs	rust/kernel/drm	kernel-crate	405	246	30	37	GPL-2.0 OR MIT	dual	DRM DRIVERS	bindings,container_of,error,prelude,sync,types
+rust/kernel/drm/gpuvm/mod.rs	rust/kernel/drm	kernel-crate	334	209	20	14	GPL-2.0 OR MIT	dual	DRM GPUVM	alloc,bindings,container_of,error,prelude,sync,types
+rust/kernel/drm/gpuvm/sm_ops.rs	rust/kernel/drm	kernel-crate	429	265	29	23	GPL-2.0 OR MIT	dual	DRM GPUVM	
+rust/kernel/drm/gpuvm/va.rs	rust/kernel/drm	kernel-crate	176	91	12	5	GPL-2.0 OR MIT	dual	DRM GPUVM	
+rust/kernel/drm/gpuvm/vm_bo.rs	rust/kernel/drm	kernel-crate	258	127	28	17	GPL-2.0 OR MIT	dual	DRM GPUVM	sync
+rust/kernel/drm/ioctl.rs	rust/kernel/drm	kernel-crate	217	105	4	8	GPL-2.0 OR MIT	dual	DRM DRIVERS	c_str,error,ioctl,macros,str,uapi
+rust/kernel/drm/mod.rs	rust/kernel/drm	kernel-crate	26	20	0	0	GPL-2.0 OR MIT	dual	DRM DRIVERS	
+rust/kernel/std_vendor.rs	rust/kernel/std_vendor	kernel-crate	164	19	0	0	Apache-2.0 OR MIT	permissive	RUST	dbg,pr_info
+rust/kernel/sync/arc/std_vendor.rs	rust/kernel/sync	kernel-crate	30	18	1	0	Apache-2.0 OR MIT	permissive	RUST [SYNC]	
+rust/kernel/types/for_lt.rs	rust/kernel/types	kernel-crate	169	22	3	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/macros/for_lt.rs	rust/macros	proc-macro	265	185	0	0	Apache-2.0 OR MIT	permissive	RUST	types
+rust/pin-init/examples/big_struct_in_place.rs	rust/pin-init	vendored	43	35	0	0	Apache-2.0 OR MIT	permissive	RUST [PIN-INIT]	
+rust/pin-init/examples/error.rs	rust/pin-init	vendored	31	23	0	0	Apache-2.0 OR MIT	permissive	RUST [PIN-INIT]	
+rust/pin-init/examples/linked_list.rs	rust/pin-init	vendored	168	139	15	0	Apache-2.0 OR MIT	permissive	RUST [PIN-INIT]	
+rust/pin-init/examples/mutex.rs	rust/pin-init	vendored	217	193	7	0	Apache-2.0 OR MIT	permissive	RUST [PIN-INIT]	
+rust/pin-init/examples/pthread_mutex.rs	rust/pin-init	vendored	183	155	14	0	Apache-2.0 OR MIT	permissive	RUST [PIN-INIT]	
+rust/pin-init/examples/static_init.rs	rust/pin-init	vendored	121	109	10	0	Apache-2.0 OR MIT	permissive	RUST [PIN-INIT]	
+rust/pin-init/internal/src/diagnostics.rs	rust/pin-init	vendored	44	35	0	0	Apache-2.0 OR MIT	permissive	RUST [PIN-INIT]	
+rust/pin-init/internal/src/init.rs	rust/pin-init	vendored	482	408	8	0	Apache-2.0 OR MIT	permissive	RUST [PIN-INIT]	
+rust/pin-init/internal/src/lib.rs	rust/pin-init	vendored	59	42	0	0	Apache-2.0 OR MIT	permissive	RUST [PIN-INIT]	
+rust/pin-init/internal/src/pin_data.rs	rust/pin-init	vendored	537	431	8	0	Apache-2.0 OR MIT	permissive	RUST [PIN-INIT]	
+rust/pin-init/internal/src/pinned_drop.rs	rust/pin-init	vendored	61	57	1	0	Apache-2.0 OR MIT	permissive	RUST [PIN-INIT]	
+rust/pin-init/internal/src/zeroable.rs	rust/pin-init	vendored	78	69	2	0	Apache-2.0 OR MIT	permissive	RUST [PIN-INIT]	
+rust/pin-init/src/__internal.rs	rust/pin-init	vendored	409	225	26	0	Apache-2.0 OR MIT	permissive	RUST [PIN-INIT]	
+rust/pin-init/src/alloc.rs	rust/pin-init	vendored	160	113	13	0	Apache-2.0 OR MIT	permissive	RUST [PIN-INIT]	
+rust/pin-init/src/lib.rs	rust/pin-init	vendored	1797	445	62	0	Apache-2.0 OR MIT	permissive	RUST [PIN-INIT]	
+rust/proc-macro2/detection.rs	rust/proc-macro2	vendored	77	40	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/proc-macro2/extra.rs	rust/proc-macro2	vendored	153	70	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/proc-macro2/fallback.rs	rust/proc-macro2	vendored	1258	1054	2	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/proc-macro2/lib.rs	rust/proc-macro2	vendored	1355	689	2	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/proc-macro2/location.rs	rust/proc-macro2	vendored	31	19	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/proc-macro2/marker.rs	rust/proc-macro2	vendored	19	12	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/proc-macro2/parse.rs	rust/proc-macro2	vendored	997	904	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/proc-macro2/probe.rs	rust/proc-macro2	vendored	12	7	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/proc-macro2/probe/proc_macro_span.rs	rust/proc-macro2	vendored	53	34	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/proc-macro2/probe/proc_macro_span_file.rs	rust/proc-macro2	vendored	16	9	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/proc-macro2/probe/proc_macro_span_location.rs	rust/proc-macro2	vendored	23	14	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/proc-macro2/rcvec.rs	rust/proc-macro2	vendored	148	119	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/proc-macro2/wrapper.rs	rust/proc-macro2	vendored	986	869	2	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/quote/ext.rs	rust/quote	vendored	112	68	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/quote/format.rs	rust/quote	vendored	170	50	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/quote/ident_fragment.rs	rust/quote	vendored	90	62	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/quote/lib.rs	rust/quote	vendored	1456	660	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/quote/runtime.rs	rust/quote	vendored	494	394	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/quote/spanned.rs	rust/quote	vendored	52	40	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/quote/to_tokens.rs	rust/quote	vendored	273	186	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/attr.rs	rust/syn	vendored	838	402	2	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/bigint.rs	rust/syn	vendored	68	52	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/buffer.rs	rust/syn	vendored	436	287	29	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/classify.rs	rust/syn	vendored	313	291	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/custom_keyword.rs	rust/syn	vendored	262	146	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/custom_punctuation.rs	rust/syn	vendored	306	195	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/data.rs	rust/syn	vendored	426	315	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/derive.rs	rust/syn	vendored	261	230	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/discouraged.rs	rust/syn	vendored	227	53	1	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/drops.rs	rust/syn	vendored	60	46	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/error.rs	rust/syn	vendored	469	246	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/export.rs	rust/syn	vendored	75	60	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/expr.rs	rust/syn	vendored	4175	3377	4	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/ext.rs	rust/syn	vendored	138	54	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/file.rs	rust/syn	vendored	127	47	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/fixup.rs	rust/syn	vendored	775	585	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/gen/clone.rs	rust/syn	vendored	2269	2264	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/gen/debug.rs	rust/syn	vendored	3240	3235	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/gen/eq.rs	rust/syn	vendored	2308	2303	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/gen/fold.rs	rust/syn	vendored	3904	3894	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/gen/hash.rs	rust/syn	vendored	2878	2873	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/gen/visit.rs	rust/syn	vendored	3943	3933	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/gen/visit_mut.rs	rust/syn	vendored	3761	3750	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/generics.rs	rust/syn	vendored	1479	1224	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/group.rs	rust/syn	vendored	293	129	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/ident.rs	rust/syn	vendored	110	96	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/item.rs	rust/syn	vendored	3492	3001	17	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/lib.rs	rust/syn	vendored	1013	331	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/lifetime.rs	rust/syn	vendored	158	113	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/lit.rs	rust/syn	vendored	1862	1523	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/lookahead.rs	rust/syn	vendored	334	105	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/mac.rs	rust/syn	vendored	227	127	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/macros.rs	rust/syn	vendored	184	156	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/meta.rs	rust/syn	vendored	429	82	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/op.rs	rust/syn	vendored	221	179	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/parse.rs	rust/syn	vendored	1421	411	2	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/parse_macro_input.rs	rust/syn	vendored	130	23	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/parse_quote.rs	rust/syn	vendored	242	115	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/pat.rs	rust/syn	vendored	957	730	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/path.rs	rust/syn	vendored	968	767	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/precedence.rs	rust/syn	vendored	212	176	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/print.rs	rust/syn	vendored	18	14	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/punctuated.rs	rust/syn	vendored	1157	838	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/restriction.rs	rust/syn	vendored	180	126	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/scan_expr.rs	rust/syn	vendored	267	241	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/sealed.rs	rust/syn	vendored	6	4	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/span.rs	rust/syn	vendored	65	53	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/spanned.rs	rust/syn	vendored	120	17	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/stmt.rs	rust/syn	vendored	486	376	4	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/thread.rs	rust/syn	vendored	62	37	2	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/token.rs	rust/syn	vendored	1098	814	3	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/tt.rs	rust/syn	vendored	109	96	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/ty.rs	rust/syn	vendored	1273	1086	3	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/verbatim.rs	rust/syn	vendored	35	25	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/syn/whitespace.rs	rust/syn	vendored	67	63	0	0	Apache-2.0 OR MIT	permissive	RUST	
+rust/zerocopy-derive/derive/from_bytes.rs	rust/zerocopy-derive	vendored	192	145	0	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy-derive/derive/into_bytes.rs	rust/zerocopy-derive	vendored	164	98	0	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy-derive/derive/known_layout.rs	rust/zerocopy-derive	vendored	349	209	3	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy-derive/derive/mod.rs	rust/zerocopy-derive	vendored	136	107	0	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy-derive/derive/try_from_bytes.rs	rust/zerocopy-derive	vendored	765	533	6	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy-derive/derive/unaligned.rs	rust/zerocopy-derive	vendored	80	54	0	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy-derive/lib.rs	rust/zerocopy-derive	vendored	180	113	0	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy-derive/repr.rs	rust/zerocopy-derive	vendored	851	663	0	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy-derive/util.rs	rust/zerocopy-derive	vendored	863	637	2	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy/src/byte_slice.rs	rust/zerocopy	vendored	434	165	37	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy/src/byteorder.rs	rust/zerocopy	vendored	1596	1192	1	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy/src/deprecated.rs	rust/zerocopy	vendored	281	237	0	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy/src/error.rs	rust/zerocopy	vendored	1350	714	5	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy/src/impls.rs	rust/zerocopy	vendored	2389	1473	54	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy/src/layout.rs	rust/zerocopy	vendored	2227	1254	10	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy/src/lib.rs	rust/zerocopy	vendored	7614	2603	38	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy/src/macros.rs	rust/zerocopy	vendored	1825	819	16	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy/src/pointer/inner.rs	rust/zerocopy	vendored	754	287	34	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy/src/pointer/invariant.rs	rust/zerocopy	vendored	298	110	8	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy/src/pointer/mod.rs	rust/zerocopy	vendored	410	185	25	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy/src/pointer/ptr.rs	rust/zerocopy	vendored	1586	756	53	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy/src/pointer/transmute.rs	rust/zerocopy	vendored	522	174	27	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy/src/ref.rs	rust/zerocopy	vendored	1358	703	36	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy/src/split_at.rs	rust/zerocopy	vendored	1090	428	30	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy/src/util/macro_util.rs	rust/zerocopy	vendored	1310	795	24	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy/src/util/macros.rs	rust/zerocopy	vendored	1067	682	19	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy/src/util/mod.rs	rust/zerocopy	vendored	944	496	33	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
+rust/zerocopy/src/wrappers.rs	rust/zerocopy	vendored	1034	491	36	0	(BSD-2-Clause OR Apache-2.0) OR MIT	permissive	RUST	
