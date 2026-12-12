@@ -19,8 +19,9 @@
 #   3. The negative control: booted with mos.console_irq=off (the receive
 #      interrupt stays disabled) the same kind of line is never delivered or
 #      echoed, although at least 1000 timer interrupts pass while the guest
-#      waits. Nothing polls the console: without the interrupt there is no
-#      input.
+#      waits. The guest waits its full 3 s and the script checks it was
+#      still waiting a second after the bytes were sent. Nothing polls the
+#      console: without the interrupt there is no input.
 set -uo pipefail
 
 arch=$1
@@ -135,18 +136,29 @@ echo "irq-wake: uart=$uart timer=$timer rx_bytes=$rxb dropped=$rxd spurious=$spu
 [[ -n $timer && $timer -gt 0 ]] || bad "no timer interrupts counted"
 [[ $rxb == "$sent" ]] || bad "the UART handler received '$rxb' bytes, $sent were sent"
 [[ $rxd == 0 ]] || bad "dropped bytes: '$rxd'"
-[[ -n $spurious && -n $unknown ]] || bad "no spurious and unknown counters in /proc/interrupts"
+[[ $spurious == 0 ]] || bad "spurious interrupts in a normal boot: '$spurious'"
+[[ $unknown == 0 ]] || bad "interrupts on unknown lines in a normal boot: '$unknown'"
 verdict
 
 # the negative control: with the receive interrupt off the bytes never arrive
 start irq-masked "mos.console_irq=off init=/bin/irqtest -- silent"
-after "irqtest: ready silent" never-seen
+if after "irqtest: ready silent" never-seen; then
+    # the bytes must sit in the UART while the guest still waits: a second
+    # after sending them, the guest's 3 s wait must not be over
+    sleep 1
+    if grep -qF "irqtest: after" "$log" || ! kill -0 "$qemu_pid" 2>/dev/null; then
+        bad "the guest stopped waiting before the bytes had been there for a second"
+    fi
+fi
 finish 0 <<'EOF'
 irqtest: silent: no input in
 [mos] power off: exit status 0
 EOF
 grep -qF never-seen "$log" && bad "console input was delivered or echoed with the receive interrupt off"
+uart=$(counter uart) spurious=$(counter spurious) unknown=$(counter unknown)
 echo "irq-masked: $(tr -d '\r' <"$log" | grep -F 'irqtest: silent:' | tail -n 1)"
+[[ $uart == 0 ]] || bad "uart interrupts with the receive interrupt off: '$uart'"
+[[ $spurious == 0 && $unknown == 0 ]] || bad "spurious '$spurious' or unknown '$unknown' interrupts in a normal boot"
 verdict
 
 [[ $fail == 0 ]] && echo "qemu-irq-test $arch: ok"

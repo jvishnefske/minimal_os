@@ -1,5 +1,6 @@
 # The QEMU boot tests of both architectures, started by hand (Actions tab,
-# "Run workflow", or `gh workflow run qemu.yml --ref BRANCH`).
+# "Run workflow", or `gh workflow run qemu.yml --ref BRANCH`; GitHub offers
+# that once this file is on the default branch).
 #
 # They used to be a job of ci.yml on every push and pull request. This is a
 # private repository and the account has no GitHub Actions budget, so for now

@@ -198,6 +198,9 @@ fn silent() -> bool {
     }
     println!("irqtest: silent: no input in {ms} ms, timer irqs {} -> {}, uart irqs {} -> {}", before.timer, after.timer, before.uart, after.uart);
     let mut ok = true;
+    if ms < SILENT_TIMEOUT_MS {
+        ok = fail("the wait ended before its timeout");
+    }
     if after.uart != before.uart {
         ok = fail("the uart interrupt count moved");
     }
