@@ -55,10 +55,15 @@ device files, and PCI. The design must not rule any of these out.
   validity) must live in core and be testable on the host with fake devices.
 - DM-2: The HAL gains only the privileged primitives the model needs:
   register-width reads and writes at a physical address with device-memory
-  semantics, memory-ordering barriers, and (later) interrupt routing. Each
-  primitive must check that the address lies inside a window the platform
-  has declared as device memory, and must refuse otherwise. Host tests use a
-  fake HAL that records accesses and simulates devices.
+  semantics, memory-ordering barriers, and the interrupt controller
+  (translating a firmware interrupt description into a controller line and
+  its trigger mode, programming that mode, masking and unmasking a line).
+  Each register primitive must check that the address lies inside a window
+  the platform has declared as device memory, and must refuse otherwise.
+  Host tests use a fake HAL that records accesses and simulates devices.
+  The controller primitives are the kernel's own (`design.md`, "Irq
+  domain"): there is one interrupt controller interface, shared with the
+  kernel's dispatch loop, not a second one for drivers.
 - DM-3: The kernel crate must map every declared device window with
   device-memory attributes (uncached, no merging or reordering of accesses)
   before any driver touches it.
@@ -70,7 +75,10 @@ device files, and PCI. The design must not rule any of these out.
   bus reads the flattened device tree (core already parses it): every node
   that has a compatibility list and a register range becomes a record, with
   its register ranges and interrupt specifiers translated into resources.
-  Nodes whose status says they are disabled are skipped.
+  An interrupt specifier is kept as the tree gives it, together with the
+  identity of the interrupt controller it is addressed to (the node's
+  interrupt parent): only that controller can say which line it means
+  (DM-18). Nodes whose status says they are disabled are skipped.
 - DM-5: On x86_64, where there is no device tree, the platform bus takes its
   records from a fixed table chosen by the platform code, and later from
   whatever the chosen machine provides (see spec 02 for virtio on x86_64).
@@ -148,12 +156,28 @@ Each device record is in exactly one of these states:
   can no longer access them: after the driver has quiesced the device during
   unbind. Requests for more than one contiguous frame must fail cleanly
   until the frame allocator supports contiguous allocation.
-- DM-18: **Interrupts.** The first version may complete all device work by
-  polling. Interrupt handles are specified now so drivers can be written
-  against them: a handle names one interrupt line, can be enabled and
-  disabled, and lets the driver register one handler that runs in the
-  kernel's interrupt context. The handler must be removed, and the line
-  disabled, before the binding's resources are released.
+- DM-18: **Interrupts.** Device work is completed by interrupt, not by
+  polling. During bind a driver requests the interrupt that one of its
+  record's resources describes, giving a name and a handler, and gets a
+  handle. The request (a) has the platform's interrupt controller translate
+  the firmware description into a controller line and a trigger mode, and
+  fails if the description is addressed to another controller or is not
+  valid for this one; (b) registers the handler in the kernel's one table
+  of interrupt handlers, and fails if the line already has a handler (lines
+  are not shared); (c) programs the trigger mode the description asks for,
+  undoing (b) if the controller refuses. The line stays masked until the
+  driver unmasks it through the handle, which it must do before it lets the
+  device raise the interrupt. The model keeps no handlers of its own and
+  dispatches nothing: the kernel's dispatch loop runs the handler.
+  The handler runs in the kernel's interrupt context (interrupts masked,
+  never inside another kernel path). It is given the HAL and nothing else.
+  It must make the device withdraw its request before returning, since the
+  controller is told the interrupt has ended right after, and must leave
+  longer work to the task that waits for the device; it reports whether the
+  device was asking and whether waiting tasks should be woken.
+  When the binding ends, by unbind or by a failed bind, the model masks the
+  line and removes the handler before it releases the binding's other
+  resources; the handle fails like every other handle from then on (DM-12).
 - DM-19: **Ordering.** Drivers must have barriers to order: (a) writes to DMA
   memory before a subsequent register write that tells the device to look,
   and (b) a register read or memory read that says the device finished
@@ -184,10 +208,14 @@ granted; device gone; out of memory. Errors are values, never panics.
   generated device tree (core can already build one), skipped disabled and
   malformed nodes, matching order and ties, bind failure cleanup in reverse
   order, unbind order, every handle failing after unbind starts, a handle
-  stashed elsewhere failing after unbind, overlapping window refusal, and
-  barrier calls recorded around a simulated DMA hand-off.
+  stashed elsewhere failing after unbind, overlapping window refusal,
+  barrier calls recorded around a simulated DMA hand-off, an interrupt
+  requested, configured, unmasked and delivered to its handler through the
+  kernel's table, a second request for the same line refused, descriptions
+  the controller cannot translate refused with nothing left registered, and
+  the handler removed and the line masked when the binding ends.
 - A QEMU test on aarch64 `virt` that enumerates the device tree and logs the
-  records found, with no driver bound, and boots unchanged.
+  records found, and boots unchanged when no driver has a device to drive.
 
 ## Acceptance
 

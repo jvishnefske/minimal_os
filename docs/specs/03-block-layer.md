@@ -19,13 +19,12 @@ test devices and a virtio block driver (on spec 02).
 
 In scope: the block device interface, request validation, a bounded request
 queue with completion, a null device, a RAM disk, a virtio block driver, a
-registry of block devices, and a synchronous helper for callers that want to
-wait.
+registry of block devices, completion by interrupt, and device files
+through which a task reads and writes a device and waits for its request.
 
-Not in scope for the first version: user-visible device files and their
-ioctls, partition tables, a buffer or page cache, I/O scheduling or request
-merging, discard and write-zeroes, multiple queues per device, and
-interrupt-driven completion. The interfaces must allow each of them later.
+Not in scope for the first version: partition tables, a buffer or page
+cache, I/O scheduling or request merging, discard and write-zeroes, and
+multiple queues per device. The interfaces must allow each of them later.
 
 ## Units and geometry
 
@@ -71,13 +70,16 @@ interrupt-driven completion. The interfaces must allow each of them later.
   driver (for virtio, derived from the queue size and the descriptors each
   request needs). Submitting beyond it returns a "busy" result that gives the
   request back unchanged; it is not an error and does not block.
-- BL-11: The device offers a poll operation that collects any completions
-  that are ready and returns them. With interrupts (later), the same
-  completions are collected from the interrupt path instead.
-- BL-12: A synchronous helper submits one request, polls until its completion
-  arrives or a timeout from the HAL clock expires, and returns the result.
-  Completions for other tokens collected while waiting are kept for their
-  submitters, not dropped.
+- BL-11: The device offers a collect operation that returns the completions
+  that are ready, without waiting. A device that completes by interrupt
+  returns none until its interrupt handler has seen one (spec 02, VM-17):
+  no completion is found by looking at such a device.
+- BL-12: Nothing in the block layer waits. A caller that wants to wait is a
+  task: it submits, is suspended, and collects when it is woken (BL-22).
+  The caller sets the time limit; when a request runs past it, the block
+  layer's give-up operation stops the device so it no longer touches any
+  buffer, completes everything in flight with an I/O error, buffers
+  returned, and the device takes no further requests.
 
 ## Registry
 
@@ -95,7 +97,7 @@ interrupt-driven completion. The interfaces must allow each of them later.
 - BL-15: **Null device.** Capacity and logical block size are chosen at
   creation. Reads return zeros, writes are accepted and discarded, flush
   succeeds. For tests it can be configured to complete requests only after a
-  given number of polls, and to fail a chosen request (by sequence number or
+  given number of collections, and to fail a chosen request (by sequence number or
   by sector range) with a given status, so callers' error paths can be
   tested.
 - BL-16: **RAM disk.** Capacity and logical block size chosen at creation;
@@ -123,19 +125,43 @@ interrupt-driven completion. The interfaces must allow each of them later.
   error.
 - BL-20: Data buffers handed to the device must be physical frames the
   device can reach, so the block layer's buffer type for virtio requests is
-  frame-backed DMA memory (spec 01, DM-17). Callers with ordinary heap
-  buffers go through the synchronous helper, which copies through a
-  frame-backed bounce buffer.
+  frame-backed DMA memory (spec 01, DM-17). The device hands out such
+  buffers, one frame each, from a pool it sets aside at bind, and takes
+  them back; a device that needs no DMA hands out heap buffers through the
+  same operation, so callers need not know which kind they have. A request
+  with a heap buffer for a device that needs DMA is refused.
 - BL-21: The driver's in-flight limit is the number of chains that fit in
   the queue, given that each request uses at least three descriptors.
+
+## Device files
+
+- BL-22: Each registered device appears as a block special file named after
+  its registry name. A read or write on it is one request: the calling task
+  submits it and is suspended; the device's interrupt wakes suspended
+  tasks; the task collects, and continues if its completion is there or is
+  suspended again if not. Other wake-ups make the task look again, and it
+  finds nothing unless the interrupt came (BL-11). A flush request is made
+  the same way by the file-synchronisation calls.
+- BL-23: Offset and length must be whole logical blocks, else the call
+  fails as invalid; one call transfers at most one frame and reports how
+  much, so callers loop. A read at or past the end returns zero bytes; a
+  write there fails for lack of space; a write to a read-only device is
+  refused. The device's size, logical block size and read-only state can be
+  queried through the file.
+- BL-24: A request with no completion after 30 seconds is given up (BL-12)
+  and the call fails with an I/O error. A signal does not end the wait,
+  except the one that cannot be caught: the task dies, its request stays in
+  flight, and when the completion arrives it is discarded and its buffer
+  returned to the device. When every buffer of the device is in use, a
+  further caller waits without a request in flight until one is returned.
 
 ## Testing
 
 - Host tests: validation (alignment, zero length, overflow at the end of the
   device, read-only writes, segment sums); completion exactly once per
   request; out-of-order completion with the null device; busy when full and
-  the request returned unchanged; synchronous helper keeping other
-  completions; flush ordering rules on a model device that records
+  the request returned unchanged; a collection that looks once and hands
+  each completion out once; giving up on a device; flush ordering rules on a model device that records
   durability; RAM disk equivalence against a simple model over a long
   random sequence of reads, writes and flushes (property test); registry
   names never reused; "device gone" after unbind, including in-flight
@@ -143,10 +169,20 @@ interrupt-driven completion. The interfaces must allow each of them later.
 - Host tests of the virtio block driver against the simulated device from
   spec 02 extended with the standard's block request handling: header and
   status layout, read and write data paths, flush only when negotiated,
-  status mapping, short-completion handling, bounce buffering.
+  status mapping, short-completion handling, the buffer pool, and nothing
+  collected before the interrupt.
+- Host tests of the device files on a booted kernel with the simulated
+  device: a blocked read that stays blocked through timer ticks and other
+  wake-ups and completes on the device's interrupt; the same with the line
+  masked, ending at the time limit; data written and read back; argument
+  checks; a killed waiter; more waiters than buffers.
 - A QEMU test on aarch64 `virt` with a small disk image attached as a virtio
-  block device: read a known pattern written into the image by the test
-  script, write a block, flush, read it back.
+  block device, driven by a user program through the device file: read a
+  known pattern written into the image by the test script, write blocks,
+  flush, read them back, and check that the device's interrupt count rose
+  with the requests; the script checks the image afterwards. A second boot
+  with the device's interrupt line left masked is the negative control: the
+  read must not complete.
 
 ## Acceptance
 
