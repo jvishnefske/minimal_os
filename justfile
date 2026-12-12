@@ -1,6 +1,6 @@
 # minimal_os: run inside the dev shell (`nix develop`).
 
-coverage_floor := "94"
+coverage_floor := "95"
 
 # list the recipes
 default:

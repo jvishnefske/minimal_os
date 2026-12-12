@@ -26,14 +26,13 @@ documentation for the `virt` (aarch64) and `microvm` (x86_64) machines.
 
 In scope: the modern MMIO transport (version 2 in the standard's terms),
 feature negotiation, device status handling, configuration-space reads,
-split virtqueues without the optional ring features, polling for
-completions, and a virtio bus for the driver model (spec 01).
+split virtqueues without the optional ring features, completion by the
+device's interrupt, and a virtio bus for the driver model (spec 01).
 
 Not in scope for the first version: the legacy MMIO transport (version 1),
 the PCI transport, packed virtqueues, indirect descriptors, the event-index
-notification feature, shared memory regions, interrupt-driven completion
-(specified as a later step below), and any specific device type other than
-what spec 03 needs.
+notification feature, shared memory regions, and any specific device type
+other than what spec 03 needs.
 
 ## Discovery
 
@@ -86,7 +85,8 @@ Follow the standard's initialisation sequence exactly. In outline:
   must not accept any feature it does not implement, including the optional
   ring features listed under "not in scope".
 - VM-7: The device's status may report that it needs a reset. The transport
-  checks for this after each completion poll and on each request submission;
+  checks for this each time it collects completions and on each request
+  submission;
   when set, it fails outstanding and new requests with an I/O error and
   reports the device as broken. Recovery (reset and re-initialise) is a later
   feature.
@@ -139,17 +139,28 @@ Follow the standard's initialisation sequence exactly. In outline:
   In core this should be enforced by ownership (the request's buffers move
   into the queue and move back out with the completion).
 
-## Polling and interrupts
+## Interrupts
 
-- VM-17: The first version completes requests by polling: the device-type
-  driver submits, then calls the transport's poll operation until its
-  completion arrives or a timeout (measured with the HAL clock) expires. A
-  timeout is reported as an I/O error and marks the device broken.
-- VM-18: Later step: when the HAL gains interrupt routing, the transport
-  registers a handler for the slot's interrupt line, reads and acknowledges
-  the interrupt status as the standard describes, and runs completion
-  collection for each queue. The queue logic must not change for this: the
-  same completion collection serves both paths.
+- VM-17: Requests are completed by the device's interrupt. Nothing polls:
+  there is no operation that waits for a completion. Collecting completions
+  (VM-14) reads the device's ring once and returns; the device-type driver
+  calls it only when the interrupt handler has recorded a cause since the
+  last collection, so a completion is never found by looking. A request
+  whose interrupt never comes is the caller's to give up on (spec 03,
+  BL-12); the transport then resets the device as for VM-7.
+- VM-18: The transport requests the slot's interrupt for the device-type
+  driver during bind (spec 01, DM-18) and installs the handler: it reads
+  the interrupt status register and writes the value read to the interrupt
+  acknowledge register, as the standard describes, which makes the device
+  withdraw its request before the controller is told the interrupt ended;
+  it adds the causes to a record the driver reads and clears when it
+  collects, and asks for waiting tasks to be woken. An interrupt that finds
+  the status register zero is reported as not this device's. The handler
+  does nothing else: it does not read the queue. The driver unmasks the
+  line before it sets the driver-ready status bit, because a device may
+  interrupt from that moment and a transition on a masked line can be lost
+  where the line is edge triggered. A virtio device without a usable
+  interrupt cannot be driven and its bind fails.
 
 ## Unbind
 
@@ -169,7 +180,8 @@ Follow the standard's initialisation sequence exactly. In outline:
   without side effects; descriptor ordering (readable before writable);
   barrier calls in the order VM-13 and VM-14 require; index wrap-around
   after more than 65,536 requests; a bogus completion head; the needs-reset
-  status; timeout handling; and unbind with requests outstanding.
+  status; the interrupt handler's two register accesses and the record of
+  causes it leaves; and unbind with requests outstanding.
 - A QEMU test on aarch64 `virt` with one virtio block device attached
   (QEMU's virtio block device on the MMIO transport) that initialises the
   device and reads its capacity; spec 03 extends it.
