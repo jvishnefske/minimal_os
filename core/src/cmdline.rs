@@ -23,6 +23,8 @@ pub struct Cmdline {
     pub semihosting_exit: bool,
     /// `mos.trace=1`: log every syscall on the console.
     pub trace: bool,
+    /// `mos.blktest=1`: exercise every block device at boot.
+    pub blk_test: bool,
 }
 
 /// Split on spaces outside double quotes; the quotes are removed.
@@ -71,6 +73,7 @@ impl Cmdline {
                 match opt {
                     "exit=semihosting" => c.semihosting_exit = true,
                     "trace=1" => c.trace = true,
+                    "blktest=1" => c.blk_test = true,
                     _ => {}
                 }
             } else if w.split_once('=').is_some_and(|(k, _)| !k.is_empty() && !k.contains('.')) {
@@ -91,7 +94,8 @@ mod tests {
         assert_eq!(c.init.as_deref(), Some("/bin/mos-run"));
         assert_eq!(c.args, ["/bin/args-env", "one", "two words"]);
         assert_eq!(c.env, ["console=ttyS0", "HOME=/from/env"]);
-        assert!(c.trace && !c.semihosting_exit);
+        assert!(c.trace && !c.semihosting_exit && !c.blk_test);
+        assert!(Cmdline::parse("mos.blktest=1").blk_test);
     }
 
     #[test]

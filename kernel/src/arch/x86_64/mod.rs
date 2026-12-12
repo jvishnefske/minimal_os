@@ -131,6 +131,26 @@ pub unsafe fn switch_space(root: u64) {
     unsafe { asm!("mov cr3, {}", in(reg) root, options(nostack, preserves_flags)) };
 }
 
+/// No register window is accepted for drivers: the linear mapping maps
+/// everything as ordinary memory, and the `pc` machine has no virtio-mmio
+/// slots (spec 02, VM-2).
+pub fn is_device_memory(_start: u64, _end: u64) -> bool {
+    false
+}
+
+/// Order memory and device accesses for drivers.
+pub fn barrier(kind: mos_core::hal::Barrier) {
+    use mos_core::hal::Barrier;
+    // SAFETY: fences only order earlier memory accesses before later ones.
+    unsafe {
+        match kind {
+            Barrier::Write => asm!("sfence", options(nostack, preserves_flags)),
+            Barrier::Read => asm!("lfence", options(nostack, preserves_flags)),
+            Barrier::Full => asm!("mfence", options(nostack, preserves_flags)),
+        }
+    }
+}
+
 /// Acknowledge the timer interrupt at the PIC.
 pub fn ack_irq() {
     outb(0x20, 0x20);
@@ -318,7 +338,7 @@ extern "C" fn x86_start(start_info: u64) -> ! {
     let reserved = [(0, 0x10_0000), (kstart, kend), info.initrd.unwrap_or((0, 0))];
     // the boot PML4 from boot.s (linked at its physical address)
     let kernel_root = &raw const boot_pml4 as u64;
-    crate::kmain(&BootInfo { ram: &ram[..n], reserved: &reserved, initrd: info.initrd, cmdline, kernel_root })
+    crate::kmain(&BootInfo { ram: &ram[..n], reserved: &reserved, initrd: info.initrd, cmdline, kernel_root, dtb: None })
 }
 
 /// An exception in kernel mode: a kernel bug. Report and stop.

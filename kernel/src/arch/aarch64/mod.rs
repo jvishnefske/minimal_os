@@ -24,6 +24,14 @@ pub type Frame = mos_core::arch::Aarch64Frame;
 pub const PHYS_OFFSET: u64 = 0xffff_0000_0000_0000;
 /// The linear mapping covers physical addresses below this (see boot.s).
 pub const PHYS_LIMIT: u64 = 4 << 30;
+/// Below this the linear mapping uses device memory attributes (boot.s).
+const DEVICE_LIMIT: u64 = 1 << 30;
+
+/// Whether the physical range `[start, end)` is mapped with device memory
+/// attributes, so a driver's register window may lie there (spec 01, DM-3).
+pub fn is_device_memory(start: u64, end: u64) -> bool {
+    start < end && end <= DEVICE_LIMIT
+}
 
 const UART: u64 = 0x0900_0000;
 const RTC: u64 = 0x0901_0000;
@@ -123,6 +131,20 @@ fn arm_timer() {
     unsafe { asm!("msr cntv_tval_el0, {t}", "msr cntv_ctl_el0, {one}", t = in(reg) ticks, one = in(reg) 1u64, options(nomem, nostack, preserves_flags)) };
 }
 
+/// Order memory and device accesses for drivers: `dsb` with the matching
+/// scope, which also orders accesses to device memory.
+pub fn barrier(kind: mos_core::hal::Barrier) {
+    use mos_core::hal::Barrier;
+    // SAFETY: data synchronization barriers only wait for earlier accesses.
+    unsafe {
+        match kind {
+            Barrier::Write => asm!("dsb st", options(nostack, preserves_flags)),
+            Barrier::Read => asm!("dsb ld", options(nostack, preserves_flags)),
+            Barrier::Full => asm!("dsb sy", options(nostack, preserves_flags)),
+        }
+    }
+}
+
 /// Acknowledge the pending interrupt at the GIC and re-arm the tick.
 pub fn ack_irq() {
     let iar = mmio_read(GICC + 0xc);
@@ -204,7 +226,7 @@ extern "C" fn aarch64_start(dtb: u64) -> ! {
     // linker-script symbols delimiting the kernel image (virtual addresses)
     let (kstart, kend) = (&raw const __kernel_start as u64 - PHYS_OFFSET, &raw const __kernel_end as u64 - PHYS_OFFSET);
     let reserved = [(kstart, kend), (dtb, dtb + size as u64), info.initrd.unwrap_or((0, 0))];
-    crate::kmain(&BootInfo { ram: &ram[..n], reserved: &reserved, initrd: info.initrd, cmdline: info.bootargs, kernel_root: 0 })
+    crate::kmain(&BootInfo { ram: &ram[..n], reserved: &reserved, initrd: info.initrd, cmdline: info.bootargs, kernel_root: 0, dtb: Some(blob) })
 }
 
 /// An exception in kernel mode: a kernel bug. Report and stop.
