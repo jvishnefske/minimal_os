@@ -33,7 +33,7 @@ t() {
 t boot-hello 0 "init=/bin/hello -- one two" <<EOF
 [mos] minimal_os
  on $arch
-[mos] initramfs: 5 entries
+[mos] initramfs: 6 entries
 hello from user mode
 arg 1: one
 arg 2: two
