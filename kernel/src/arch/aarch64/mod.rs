@@ -3,19 +3,31 @@
 //!
 //! Boot path: QEMU's `-kernel` loads the flat Image (boot.s starts with the
 //! Linux arm64 header), passes the device tree in x0 and puts the initrd
-//! and the command line in `/chosen`. Device addresses are those of the
-//! `virt` machine; only memory, initrd and bootargs are read from the tree.
+//! and the command line in `/chosen`.
+//!
+//! Devices come from the device tree ([`init_platform`]): the GIC's
+//! registers and phandle, the virtual timer's interrupt, the console
+//! UART's registers and interrupt, the real-time clock. The one address
+//! compiled in is [`EARLY_UART`], for messages printed before the tree has
+//! been read.
 //!
 //! Interrupts: the kernel runs with them masked (PSTATE.I set). One ends a
 //! stay in user mode (the EL0 IRQ vector) or the `wfi` in `idle`; in both
-//! cases it is still pending at the GIC, and `irq_claim` acknowledges it
-//! there (GICC_IAR) for the portable dispatcher.
+//! cases it is still pending at the GIC, and [`Chip::claim`] acknowledges
+//! it there (GICC_IAR) for the portable dispatcher. [`Chip`] is the
+//! machine's irq domain and controller: it translates device-tree
+//! specifiers with the GIC binding and programs each line's trigger mode,
+//! priority and target when the line is requested.
 
 use core::arch::{asm, global_asm};
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use mos_core::dev::arm;
+use mos_core::dev::platform::DeviceTree;
 use mos_core::fdt;
-use mos_core::irq::{Lines, Raised, gic};
+use mos_core::hal::IrqSpec;
+use mos_core::irq::domain::Gic;
+use mos_core::irq::{IrqError, Line, Raised, gic};
 
 use crate::{BootInfo, klog};
 
@@ -39,17 +51,15 @@ pub fn is_device_memory(start: u64, end: u64) -> bool {
     start < end && end <= DEVICE_LIMIT
 }
 
-const UART: u64 = 0x0900_0000;
-const RTC: u64 = 0x0901_0000;
-const GICD: u64 = 0x0800_0000;
-const GICC: u64 = 0x0801_0000;
-/// The virtual timer's interrupt (PPI 11).
-const TIMER_INTID: u32 = 27;
-/// The PL011's interrupt: shared peripheral interrupt 1 of the `virt`
-/// machine, INTID 32 + 1. Fixed here like the UART's address: the kernel
-/// does not read device nodes from the device tree.
-const UART_INTID: u32 = 33;
-/// The priority given to both interrupts (anything below the mask of 0xff).
+/// EARLY CONSOLE FALLBACK: the PL011 of QEMU's `virt` machine. Used only
+/// for what is printed before the device tree has been read (the heap does
+/// not exist yet), and afterwards only if the tree names no usable console;
+/// every other device address and interrupt comes from the tree.
+const EARLY_UART: u64 = 0x0900_0000;
+/// The console PL011's registers: the early fallback until
+/// [`init_platform`] has found the console in the device tree.
+static UART: AtomicU64 = AtomicU64::new(EARLY_UART);
+/// The priority given to every interrupt (anything below the mask of 0xff).
 const IRQ_PRIORITY: u32 = 0xa0;
 /// PL011 interrupt bits: receive, and receive timeout (bytes waiting in
 /// the FIFO below the trigger level).
@@ -97,26 +107,36 @@ pub fn now_ns() -> u64 {
     (cycles() as u128 * 1_000_000_000 / sysreg!("cntfrq_el0").max(1) as u128) as u64
 }
 
+fn uart() -> u64 {
+    UART.load(Ordering::Relaxed)
+}
+
 /// Write a byte to the serial console.
 pub fn console_put(b: u8) {
-    while mmio_read(UART + 0x18) & 0x20 != 0 {}
-    mmio_write(UART, b as u32);
+    while mmio_read(uart() + 0x18) & 0x20 != 0 {}
+    mmio_write(uart(), b as u32);
 }
 
 /// A byte received on the serial console, if any. Reading the last one
-/// makes the UART drop both of its receive interrupts.
+/// makes the UART drop both of its receive interrupts: the line is level
+/// triggered, and this is what quiets it before the end of interrupt.
 pub fn console_get() -> Option<u8> {
-    (mmio_read(UART + 0x18) & 0x10 == 0).then(|| mmio_read(UART) as u8)
+    (mmio_read(uart() + 0x18) & 0x10 == 0).then(|| mmio_read(uart()) as u8)
 }
 
 /// Make the UART interrupt on received data (UARTIMSC), or stop.
 pub fn console_rx_irq(on: bool) {
-    mmio_write(UART + 0x38, if on { UART_INT_RX | UART_INT_RT } else { 0 });
+    mmio_write(uart() + 0x38, if on { UART_INT_RX | UART_INT_RT } else { 0 });
 }
 
-/// Seconds since the Unix epoch, from the PL031 real-time clock.
-pub fn rtc_seconds() -> u64 {
-    mmio_read(RTC) as u64
+/// PL011: enable transmit and receive (QEMU needs no baud rate), no
+/// interrupts yet (`console_rx_irq` turns the receive ones on). The line
+/// control register is not written: QEMU needs nothing from it, and
+/// changing its FIFO-enable bit could discard input that arrived before the
+/// kernel started.
+fn init_uart() {
+    mmio_write(uart() + 0x38, 0);
+    mmio_write(uart() + 0x30, 0x301);
 }
 
 /// `AT_HWCAP` as Linux reports it, from the ID registers.
@@ -167,43 +187,148 @@ pub fn barrier(kind: mos_core::hal::Barrier) {
     }
 }
 
-/// The lines of the timer and the console UART.
-pub fn irq_lines() -> Lines {
-    Lines { timer: TIMER_INTID, console: UART_INTID }
-}
-
 /// Nothing to record: the interrupt that ended a stay in user mode is
-/// still pending at the GIC, where `irq_claim` finds it.
+/// still pending at the GIC, where [`Chip::claim`] finds it.
 pub fn irq_from_user(_frame: &Frame) {}
 
-/// Acknowledge the highest-priority pending interrupt at the GIC. `None`
-/// when there is none (INTID 1023), in which case nothing is to be ended.
-pub fn irq_claim() -> Option<Raised> {
-    gic::intid(mmio_read(GICC + 0xc)).map(Raised::Line)
+/// The machine's interrupt controller and irq domain, and the fixed
+/// devices found with it: all of it read from the device tree.
+pub struct Chip {
+    /// the distributor's registers
+    gicd: u64,
+    /// the CPU interface's registers
+    gicc: u64,
+    /// how the GIC's node turns a specifier into an INTID and trigger mode
+    domain: Gic,
+    /// the virtual timer's interrupt, as the tree describes it
+    timer: IrqSpec,
+    /// its INTID: `end` re-arms the timer for this line
+    timer_line: Option<u32>,
+    /// the console UART's interrupt, if the tree names one
+    console: Option<IrqSpec>,
+    /// the PL031's registers, if there is one
+    rtc: Option<u64>,
 }
 
-/// End of interrupt for a claimed line; for the timer, after programming
-/// the next tick (which is what makes the timer drop its request).
-pub fn irq_end(line: u32) {
-    if line == TIMER_INTID {
-        arm_timer();
+impl Chip {
+    /// The irq domain: the GIC's device-tree binding.
+    pub fn resolve(&self, spec: &IrqSpec) -> Result<Line, IrqError> {
+        self.domain.translate(spec)
     }
-    mmio_write(GICC + 0x10, line);
+
+    /// Program a line before it is enabled: its priority, this CPU as the
+    /// target of a shared interrupt, and the trigger mode its specifier
+    /// asked for (GICD_ICFGR). A shared interrupt must take the mode; for a
+    /// private one the GIC architecture lets the hardware fix it, so the
+    /// write is attempted and what the register then holds is accepted.
+    pub fn configure(&mut self, line: Line) -> Result<(), IrqError> {
+        let shared = line.number >= gic::FIRST_SHARED;
+        let (index, shift) = gic::config(line.number).ok_or(IrqError::BadSpec)?;
+        let reg = self.gicd + 0xc00 + 4 * index;
+        let want = gic::config_bits(line.trigger) << shift;
+        mmio_write(reg, mmio_read(reg) & !(0b11 << shift) | want);
+        if shared && mmio_read(reg) & (0b10 << shift) != want {
+            return Err(IrqError::BadTrigger);
+        }
+        self.set_byte(0x400, line.number, IRQ_PRIORITY);
+        if shared {
+            self.set_byte(0x800, line.number, 1);
+        }
+        Ok(())
+    }
+
+    /// Set one byte of a one-byte-per-interrupt distributor register bank.
+    fn set_byte(&self, bank: u64, line: u32, value: u32) {
+        if let Some((index, shift)) = gic::byte(line) {
+            let reg = self.gicd + bank + 4 * index;
+            mmio_write(reg, mmio_read(reg) & !(0xff << shift) | value << shift);
+        }
+    }
+
+    /// Enable or disable a line at the distributor
+    /// (GICD_ISENABLER/ICENABLER).
+    pub fn set_enabled(&mut self, line: u32, on: bool) {
+        if let Some((index, bit)) = gic::bit(line) {
+            mmio_write(self.gicd + if on { 0x100 } else { 0x180 } + 4 * index, bit);
+        }
+    }
+
+    /// Acknowledge the highest-priority pending interrupt at the GIC.
+    /// `None` when there is none (INTID 1023), in which case nothing is to
+    /// be ended.
+    pub fn claim(&mut self) -> Option<Raised> {
+        gic::intid(mmio_read(self.gicc + 0xc)).map(Raised::Line)
+    }
+
+    /// End of interrupt for a claimed line; for the timer, after
+    /// programming the next tick (which is what makes the timer, a
+    /// level-triggered source, drop its request).
+    pub fn end(&mut self, line: u32) {
+        if self.timer_line == Some(line) {
+            arm_timer();
+        }
+        mmio_write(self.gicc + 0x10, line);
+    }
+
+    /// The virtual timer's interrupt.
+    pub fn timer_irq(&self) -> IrqSpec {
+        self.timer
+    }
+
+    /// The console UART's interrupt.
+    pub fn console_irq(&self) -> Option<IrqSpec> {
+        self.console
+    }
+
+    /// Seconds since the Unix epoch, from the PL031 real-time clock (0
+    /// without one).
+    pub fn rtc_seconds(&self) -> u64 {
+        self.rtc.map_or(0, |rtc| mmio_read(rtc) as u64)
+    }
 }
 
-/// Enable or disable a line at the distributor (GICD_ISENABLER/ICENABLER).
-pub fn irq_set_enabled(line: u32, on: bool) {
-    if let Some((index, bit)) = gic::bit(line) {
-        mmio_write(GICD + if on { 0x100 } else { 0x180 } + 4 * index, bit);
-    }
+/// A device's register block, if the linear mapping maps all of it as
+/// device memory.
+fn device(regs: (u64, u64)) -> Option<u64> {
+    regs.0.checked_add(regs.1).filter(|&end| is_device_memory(regs.0, end)).map(|_| regs.0)
 }
 
-/// Set one byte of a one-byte-per-interrupt distributor register bank.
-fn gicd_set_byte(bank: u64, line: u32, value: u32) {
-    if let Some((index, shift)) = gic::byte(line) {
-        let reg = GICD + bank + 4 * index;
-        mmio_write(reg, mmio_read(reg) & !(0xff << shift) | value << shift);
-    }
+/// Find the machine's fixed devices in the device tree and bring the
+/// interrupt controller up: distributor and CPU interface on, every
+/// priority accepted, every line still masked (a line is configured and
+/// enabled when somebody requests it), the first tick armed.
+pub fn init_platform(tree: Option<&DeviceTree>) -> Chip {
+    let found = tree.ok_or("the device tree is unusable").and_then(arm::describe);
+    let p = match found {
+        Ok(p) => p,
+        Err(why) => {
+            klog!("panic: {why}");
+            shutdown(125, false);
+        }
+    };
+    let (Some(gicd), Some(gicc)) = (device(p.gic.dist), device(p.gic.cpu)) else {
+        klog!("panic: the interrupt controller {} is outside the device mapping", p.gic.path);
+        shutdown(125, false);
+    };
+    klog!("platform: gic {}: distributor {gicd:#x}, cpu interface {gicc:#x}", p.gic.path);
+    let domain = Gic { phandle: p.gic.phandle };
+    let console = match p.console.as_ref().and_then(|c| device(c.regs).map(|base| (c, base))) {
+        Some((c, base)) => {
+            UART.store(base, Ordering::Relaxed);
+            init_uart();
+            klog!("platform: console {} at {base:#x}", c.path);
+            c.irq
+        }
+        None => {
+            klog!("platform: no console in the device tree: staying on the early console at {EARLY_UART:#x}, without input");
+            None
+        }
+    };
+    mmio_write(gicd, 1);
+    mmio_write(gicc + 4, 0xff);
+    mmio_write(gicc, 1);
+    arm_timer();
+    Chip { gicd, gicc, domain, timer: p.timer, timer_line: domain.translate(&p.timer).ok().map(|l| l.number), console, rtc: p.rtc.and_then(device) }
 }
 
 /// Wait for the next interrupt. Interrupts stay masked in the kernel: `wfi`
@@ -233,36 +358,12 @@ pub fn shutdown(code: i32, semihosting: bool) -> ! {
     }
 }
 
-fn init_devices() {
-    // PL011: enable transmit and receive (QEMU needs no baud rate), no
-    // interrupts yet (`console_rx_irq` turns the receive ones on). The line
-    // control register is not written: QEMU needs nothing from it, and
-    // changing its FIFO-enable bit could discard input that arrived before
-    // the kernel started.
-    mmio_write(UART + 0x38, 0);
-    mmio_write(UART + 0x30, 0x301);
-    // GICv2: one priority for both interrupts; the UART's shared interrupt
-    // goes to this CPU and is level triggered (configuration bits 00)
-    gicd_set_byte(0x400, TIMER_INTID, IRQ_PRIORITY);
-    gicd_set_byte(0x400, UART_INTID, IRQ_PRIORITY);
-    gicd_set_byte(0x800, UART_INTID, 1);
-    let config = GICD + 0xc00 + 4 * (UART_INTID / 16) as u64;
-    mmio_write(config, mmio_read(config) & !(0b11 << (UART_INTID % 16 * 2)));
-    // enable the distributor and the CPU interface, accept every priority,
-    // enable the virtual timer's interrupt (the UART's is enabled through
-    // `irq_set_enabled` once the kernel is ready for it)
-    mmio_write(GICD, 1);
-    irq_set_enabled(TIMER_INTID, true);
-    mmio_write(GICC + 4, 0xff);
-    mmio_write(GICC, 1);
-    arm_timer();
-}
-
 /// Called from boot.s with the MMU on and the physical address of the
 /// device tree.
 #[unsafe(no_mangle)]
 extern "C" fn aarch64_start(dtb: u64) -> ! {
-    init_devices();
+    // the early console: everything else waits for the device tree
+    init_uart();
     let virt = crate::machine::phys_to_virt(dtb) as *const u8;
     // SAFETY: QEMU placed a device tree at `dtb`, inside RAM and therefore
     // inside the linear mapping; its header gives the total size. The range

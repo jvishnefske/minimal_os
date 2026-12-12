@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: MIT
 //! The block layer (clean-room spec 03): fixed-size block I/O with request
 //! validation, bounded in-flight requests, completions that hand buffers
-//! back by ownership, a synchronous helper, and a registry of devices.
+//! back by ownership, and a registry of devices.
+//!
+//! Nothing here waits. A request is submitted and its completion is
+//! collected later with [`BlockDev::reap`], which looks once and returns;
+//! the kernel calls it for a task whose request is in flight when an
+//! interrupt (or anything else) woke that task (`syscall/blk.rs`), and a
+//! device with an interrupt reports nothing until its handler has seen one.
 //!
 //! A device is a [`Backend`] (the null device, the RAM disk, the virtio
 //! block driver) behind a [`BlockDev`] front end that validates requests
@@ -201,7 +207,8 @@ pub struct Completion {
 /// The result of submitting a request.
 #[derive(Debug)]
 pub enum Submit {
-    /// the request is in flight; its completion comes from a poll
+    /// the request is in flight; its completion comes from a later
+    /// [`BlockDev::reap`]
     Queued,
     /// the in-flight limit is reached; the request comes back unchanged
     /// (BL-10)
@@ -213,7 +220,7 @@ pub enum Submit {
 /// Why a backend did not start a request.
 #[derive(Debug)]
 pub enum Refusal {
-    /// no room right now; try again after a poll
+    /// no room right now; try again after a completion
     Busy,
     /// the request fails with this status
     Fail(Status),
@@ -233,11 +240,13 @@ pub trait Backend<H: DevIo> {
     }
     /// Start a request; on refusal the request comes back.
     fn start(&mut self, io: &mut H, req: Request) -> Result<(), (Refusal, Request)>;
-    /// Collect ready completions (BL-11).
-    fn poll(&mut self, io: &mut H) -> Vec<Completion>;
-    /// A request timed out: stop the device so it no longer touches any
-    /// buffer, and complete everything in flight with an I/O error. The
-    /// device takes no further requests.
+    /// Collect the completions that are ready (BL-11), without waiting. A
+    /// device that completes by interrupt returns nothing until its
+    /// handler has seen one: its completions are never found by looking.
+    fn reap(&mut self, io: &mut H) -> Vec<Completion>;
+    /// A request ran past its time limit: stop the device so it no longer
+    /// touches any buffer, and complete everything in flight with an I/O
+    /// error. The device takes no further requests.
     fn abort(&mut self, io: &mut H) -> Vec<Completion>;
     /// The driver is unbinding: stop the device (with the unbind
     /// operation's token) and give back everything in flight.
@@ -289,8 +298,8 @@ pub struct BlockDev<H: DevIo> {
     backend: Box<dyn Backend<H>>,
     geometry: Geometry,
     next_id: u64,
-    /// internal id to the submitter's token, for every request not yet
-    /// handed back by a poll
+    /// internal id to the submitter's token, for every request whose
+    /// completion has not been handed back yet
     in_flight: BTreeMap<u64, u64>,
     /// requests the backend holds
     held: usize,
@@ -315,20 +324,15 @@ impl<H: DevIo> BlockDev<H> {
         self.in_flight.len()
     }
 
-    /// Submit a request (BL-5, BL-8, BL-10).
-    pub fn submit(&mut self, io: &mut H, req: Request) -> Submit {
-        match self.submit_id(io, req) {
-            Ok(_) => Submit::Queued,
-            Err(s) => s,
-        }
-    }
-
-    fn submit_id(&mut self, io: &mut H, mut req: Request) -> Result<u64, Submit> {
+    /// Submit a request (BL-5, BL-8, BL-10). This never waits: the
+    /// completion of a queued request is handed out by a later
+    /// [`BlockDev::reap`].
+    pub fn submit(&mut self, io: &mut H, mut req: Request) -> Submit {
         if let Err(status) = validate(&self.geometry, &req) {
-            return Err(Submit::Rejected(Completion { token: req.token, status, segs: req.segs }));
+            return Submit::Rejected(Completion { token: req.token, status, segs: req.segs });
         }
         if self.backend.needs_dma() && req.segs.iter().any(|s| matches!(s, Buffer::Heap(_))) {
-            return Err(Submit::Rejected(Completion { token: req.token, status: Status::Unsupported, segs: req.segs }));
+            return Submit::Rejected(Completion { token: req.token, status: Status::Unsupported, segs: req.segs });
         }
         let id = self.next_id;
         if req.op == Op::Flush && !self.geometry.volatile_cache {
@@ -336,10 +340,10 @@ impl<H: DevIo> BlockDev<H> {
             self.next_id += 1;
             self.in_flight.insert(id, req.token);
             self.ready.push_back(Completion { token: id, status: Status::Ok, segs: Vec::new() });
-            return Ok(id);
+            return Submit::Queued;
         }
         if self.held >= self.backend.max_in_flight() {
-            return Err(Submit::Busy(req));
+            return Submit::Busy(req);
         }
         let token = core::mem::replace(&mut req.token, id);
         match self.backend.start(io, req) {
@@ -347,24 +351,16 @@ impl<H: DevIo> BlockDev<H> {
                 self.next_id += 1;
                 self.held += 1;
                 self.in_flight.insert(id, token);
-                Ok(id)
+                Submit::Queued
             }
             Err((why, mut req)) => {
                 req.token = token;
-                Err(match why {
+                match why {
                     Refusal::Busy => Submit::Busy(req),
                     Refusal::Fail(status) => Submit::Rejected(Completion { token, status, segs: req.segs }),
-                })
+                }
             }
         }
-    }
-
-    /// Map backend completions (and shortcut ones) from internal ids back
-    /// to the submitters' tokens, keeping the ids.
-    fn collect(&mut self, io: &mut H) -> Vec<(u64, Completion)> {
-        let mut raw: Vec<Completion> = self.ready.drain(..).collect();
-        raw.extend(self.backend_done(|b| b.poll(io)));
-        self.map(raw)
     }
 
     fn backend_done(&mut self, f: impl FnOnce(&mut dyn Backend<H>) -> Vec<Completion>) -> Vec<Completion> {
@@ -373,163 +369,66 @@ impl<H: DevIo> BlockDev<H> {
         got
     }
 
-    fn map(&mut self, raw: Vec<Completion>) -> Vec<(u64, Completion)> {
+    /// Map completions from internal ids back to the submitters' tokens.
+    fn map(&mut self, raw: Vec<Completion>) -> Vec<Completion> {
         let mut out = Vec::new();
         for mut c in raw {
             // ids the front end did not hand out cannot be matched to a
             // submitter; a backend that produced one is broken
             if let Some(token) = self.in_flight.remove(&c.token) {
-                let id = core::mem::replace(&mut c.token, token);
-                out.push((id, c));
+                c.token = token;
+                out.push(c);
             }
         }
         out
     }
 
-    /// Collect every completion that is ready (BL-11).
-    pub fn poll(&mut self, io: &mut H) -> Vec<Completion> {
-        self.collect(io).into_iter().map(|(_, c)| c).collect()
+    /// Collect every completion that is ready (BL-11). It looks once and
+    /// returns: whoever has a request in flight calls it when woken, not in
+    /// a loop.
+    pub fn reap(&mut self, io: &mut H) -> Vec<Completion> {
+        let mut raw: Vec<Completion> = self.ready.drain(..).collect();
+        raw.extend(self.backend_done(|b| b.reap(io)));
+        self.map(raw)
     }
 
-    /// Submit one request and wait for its completion, polling until it
-    /// arrives or `timeout_ns` of the HAL clock pass (BL-12). Completions
-    /// of other requests collected meanwhile are kept for the next
-    /// [`BlockDev::poll`]. Heap buffers on a device that needs DMA are
-    /// copied through a frame-backed bounce buffer (BL-20). On a timeout
-    /// the device is stopped and the request completes with an I/O error.
-    pub fn sync(&mut self, io: &mut H, req: Request, timeout_ns: u64) -> Completion {
-        if self.backend.needs_dma() && req.segs.iter().any(|s| matches!(s, Buffer::Heap(_))) {
-            return self.bounce(io, req, timeout_ns);
+    /// Give up on the device because a request ran past its time limit
+    /// (BL-12): the device is stopped so it no longer touches any buffer,
+    /// and everything in flight completes with an I/O error. The device
+    /// takes no further requests.
+    pub fn abort(&mut self, io: &mut H) -> Vec<Completion> {
+        io.log(format_args!("block: request timed out; stopping the device"));
+        let mut raw: Vec<Completion> = self.ready.drain(..).collect();
+        raw.extend(self.backend_done(|b| b.abort(io)));
+        self.map(raw)
+    }
+
+    /// A data buffer of `len` bytes, at most a page, for a request to this
+    /// device: a frame of the device's DMA memory where it needs one
+    /// (BL-20), heap memory otherwise. `None` when `len` is too large or
+    /// every frame is in use (one comes back with a completion).
+    pub fn buffer(&mut self, len: usize) -> Option<Buffer> {
+        if len as u64 > PAGE {
+            return None;
         }
-        let start = io.clock_ns();
-        let mut req = req;
-        let id = loop {
-            match self.submit_id(io, req) {
-                Ok(id) => break id,
-                Err(Submit::Busy(r)) => {
-                    if io.clock_ns().saturating_sub(start) >= timeout_ns {
-                        return Completion { token: r.token, status: Status::Io, segs: r.segs };
-                    }
-                    let got = self.collect(io);
-                    self.keep(got);
-                    req = r;
-                }
-                Err(Submit::Rejected(c)) => return c,
-                Err(Submit::Queued) => unreachable!("submit_id reports success as Ok"),
-            }
-        };
-        loop {
-            let got = self.collect(io);
-            if let Some(c) = self.take(id, got) {
-                return c;
-            }
-            if io.clock_ns().saturating_sub(start) >= timeout_ns {
-                io.log(format_args!("block: request timed out; stopping the device"));
-                let failed = self.backend_done(|b| b.abort(io));
-                let got = self.map(failed);
-                return self.take(id, got).unwrap_or(Completion { token: 0, status: Status::Io, segs: Vec::new() });
+        if !self.backend.needs_dma() {
+            return Some(Buffer::Heap(alloc::vec![0; len]));
+        }
+        let mut frame = self.backend.alloc_buffer()?;
+        match frame.set_len(len) {
+            Ok(()) => Some(Buffer::Dma(frame)),
+            Err(_) => {
+                self.backend.free_buffer(frame);
+                None
             }
         }
     }
 
-    /// Keep everything but `id` for the next poll; return `id`'s completion.
-    fn take(&mut self, id: u64, got: Vec<(u64, Completion)>) -> Option<Completion> {
-        let mut mine = None;
-        for (i, c) in got {
-            if i == id {
-                mine = Some(c);
-            } else {
-                self.keep_one(i, c);
-            }
+    /// Give a buffer from [`BlockDev::buffer`] back.
+    pub fn release(&mut self, buf: Buffer) {
+        if let Buffer::Dma(frame) = buf {
+            self.backend.free_buffer(frame);
         }
-        mine
-    }
-
-    fn keep(&mut self, got: Vec<(u64, Completion)>) {
-        for (i, c) in got {
-            self.keep_one(i, c);
-        }
-    }
-
-    fn keep_one(&mut self, id: u64, mut c: Completion) {
-        // back under its internal id until the next poll hands it out
-        let token = core::mem::replace(&mut c.token, id);
-        self.in_flight.insert(id, token);
-        self.ready.push_back(c);
-    }
-
-    fn bounce(&mut self, io: &mut H, req: Request, timeout_ns: u64) -> Completion {
-        // validate the whole request against the caller's buffers first
-        if let Err(status) = validate(&self.geometry, &req) {
-            return Completion { token: req.token, status, segs: req.segs };
-        }
-        let Request { op, sector, mut segs, token, .. } = req;
-        let mut at = sector;
-        let mut status = Status::Ok;
-        'segs: for seg in segs.iter_mut() {
-            let mut off = 0;
-            while off < seg.len() {
-                // block sizes divide a page, so every piece is whole blocks
-                let n = (seg.len() - off).min(PAGE as usize);
-                let mut tmp = alloc::vec![0u8; n];
-                let piece = match self.bounce_out(io, op, seg, off, &mut tmp) {
-                    Ok(b) => b,
-                    Err(s) => {
-                        status = s;
-                        break 'segs;
-                    }
-                };
-                let sectors = n as u64 / SECTOR;
-                let mut c = self.sync(io, Request { op, sector: at, sectors, segs: alloc::vec![Buffer::Dma(piece)], token }, timeout_ns);
-                if let Some(Buffer::Dma(b)) = c.segs.pop() {
-                    if c.status == Status::Ok && op == Op::Read {
-                        let back = b.read(io, 0, &mut tmp).map_err(Status::from).and_then(|()| seg.put(io, off, &tmp));
-                        if let Err(s) = back {
-                            c.status = s;
-                        }
-                    }
-                    self.backend.free_buffer(b);
-                }
-                if c.status != Status::Ok {
-                    status = c.status;
-                    break 'segs;
-                }
-                at += sectors;
-                off += n;
-            }
-        }
-        Completion { token, status, segs }
-    }
-
-    /// A bounce buffer for `tmp.len()` bytes of `seg` at `off`, filled from
-    /// the caller's buffer for a write.
-    fn bounce_out(&mut self, io: &mut H, op: Op, seg: &Buffer, off: usize, tmp: &mut [u8]) -> Result<DmaBuf, Status> {
-        let mut b = self.backend.alloc_buffer().ok_or(Status::Io)?;
-        let filled = (|| {
-            b.set_len(tmp.len()).map_err(Status::from)?;
-            if op == Op::Write {
-                seg.get(io, off, tmp)?;
-                b.write(io, 0, tmp).map_err(Status::from)?;
-            }
-            Ok(())
-        })();
-        match filled {
-            Ok(()) => Ok(b),
-            Err(s) => {
-                self.backend.free_buffer(b);
-                Err(s)
-            }
-        }
-    }
-
-    /// A frame-backed buffer from the device, if it has one spare.
-    pub fn alloc_buffer(&mut self) -> Option<DmaBuf> {
-        self.backend.alloc_buffer()
-    }
-
-    /// Give a buffer from [`BlockDev::alloc_buffer`] back.
-    pub fn free_buffer(&mut self, buf: DmaBuf) {
-        self.backend.free_buffer(buf);
     }
 
     /// Stop the device for an unbind and complete everything outstanding:
@@ -541,7 +440,7 @@ impl<H: DevIo> BlockDev<H> {
             c.status = Status::Gone;
             raw.push(c);
         }
-        let mut out: Vec<Completion> = self.map(raw).into_iter().map(|(_, c)| c).collect();
+        let mut out = self.map(raw);
         // anything the backend failed to give back still gets its one
         // completion, without buffers
         for (_, token) in core::mem::take(&mut self.in_flight) {
@@ -602,6 +501,14 @@ impl<H: DevIo> Registry<H> {
         }
     }
 
+    /// The geometry of a device whose driver is still bound.
+    pub fn geometry(&self, id: BlockId) -> Result<Geometry, Status> {
+        match self.slots.get(id.0) {
+            Some(Slot::Live(d)) => Ok(d.geometry()),
+            _ => Err(Status::Gone),
+        }
+    }
+
     /// Whether the device's driver is still bound.
     pub fn is_live(&self, id: BlockId) -> bool {
         matches!(self.slots.get(id.0), Some(Slot::Live(_)))
@@ -615,28 +522,20 @@ impl<H: DevIo> Registry<H> {
         }
     }
 
-    /// Poll a device. After its driver unbound, this hands out the "device
-    /// gone" completions of what was in flight.
-    pub fn poll(&mut self, io: &mut H, id: BlockId) -> Vec<Completion> {
+    /// [`BlockDev::reap`] on a registered device. After its driver unbound,
+    /// this hands out the "device gone" completions of what was in flight.
+    pub fn reap(&mut self, io: &mut H, id: BlockId) -> Vec<Completion> {
         match self.slots.get_mut(id.0) {
-            Some(Slot::Live(d)) => d.poll(io),
+            Some(Slot::Live(d)) => d.reap(io),
             Some(Slot::Gone(parked)) => core::mem::take(parked),
             None => Vec::new(),
-        }
-    }
-
-    /// [`BlockDev::sync`] on a registered device.
-    pub fn sync(&mut self, io: &mut H, id: BlockId, req: Request, timeout_ns: u64) -> Completion {
-        match self.get(id) {
-            Ok(d) => d.sync(io, req, timeout_ns),
-            Err(status) => Completion { token: req.token, status, segs: req.segs },
         }
     }
 
     /// Unregister a device when its driver starts unbinding (BL-13, DM-21):
     /// the device is stopped (with the unbind operation's token) and what
     /// was in flight completes with "device gone", parked for the
-    /// submitters' next poll (BL-14).
+    /// submitters' next [`Registry::reap`] (BL-14).
     pub fn unregister(&mut self, io: &mut H, id: BlockId, q: Option<&Quiesce>) {
         if let Some(slot) = self.slots.get_mut(id.0)
             && let Slot::Live(d) = slot

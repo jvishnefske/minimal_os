@@ -1,12 +1,16 @@
 //! Fakes for the host unit tests: physical memory and a machine with a
-//! UART and an interrupt controller.
+//! UART, an interrupt controller with a GIC-style irq domain, and device
+//! windows that simulated devices can sit behind.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::rc::Rc;
 
 use crate::arch::UserFrame;
-use crate::hal::{Hal, PhysMem};
-use crate::irq::{Lines, Raised};
+use crate::hal::{Barrier, DevIo, Hal, IrqChip, IrqSpec, PhysMem, Width};
+use crate::irq::domain::Gic;
+use crate::irq::{IrqError, Line, Raised};
+use crate::tests::fakedev::FakeDevice;
 
 /// Sparse fake physical memory: frames appear (zeroed) when first touched.
 #[derive(Default)]
@@ -31,8 +35,31 @@ impl PhysMem for FakeMem {
     }
 }
 
-/// The interrupt lines of the fake machine.
+/// The lines of the fake machine's built-in sources.
+pub struct Lines {
+    /// the scheduler tick
+    pub timer: u32,
+    /// the console UART
+    pub console: u32,
+}
+
+/// The interrupt lines of the fake machine: what [`FAKE_TIMER`] and
+/// [`FAKE_CONSOLE`] resolve to.
 pub const FAKE_LINES: Lines = Lines { timer: 30, console: 34 };
+/// The phandle of the fake machine's interrupt controller.
+pub const FAKE_GIC: u32 = 1;
+/// The tick's specifier: private interrupt 14, level.
+pub const FAKE_TIMER: [u32; 3] = [1, 14, 4];
+/// The console UART's specifier: shared interrupt 2, level.
+pub const FAKE_CONSOLE: [u32; 3] = [0, 2, 4];
+
+/// A device's interrupt output, wired to a line of the fake controller.
+pub struct Wire {
+    /// the controller line
+    pub line: u32,
+    /// whether the device is asking right now
+    pub asserted: Rc<dyn Fn() -> bool>,
+}
 
 /// A fake machine: memory, a console that records output, a clock the test
 /// advances by hand.
@@ -51,6 +78,16 @@ pub struct FakeHal<F> {
     pub enabled: BTreeSet<u32>,
     /// every end of interrupt, in order
     pub ended: Vec<u32>,
+    /// every line configured, with its trigger mode, in order
+    pub configured: Vec<Line>,
+    /// the controller refuses to configure this line
+    pub refuse_line: Option<u32>,
+    /// firmware describes no console interrupt
+    pub no_console_irq: bool,
+    /// simulated devices behind register windows: base, length, device
+    pub devices: Vec<(u64, u64, Box<dyn FakeDevice>)>,
+    /// the devices' interrupt outputs
+    pub wires: Vec<Wire>,
     /// the monotonic clock
     pub now: u64,
     seed: u64,
@@ -65,9 +102,14 @@ impl<F> Default for FakeHal<F> {
             input: VecDeque::new(),
             console_irq: false,
             pending: VecDeque::new(),
-            // like the real machines, the timer line is unmasked from the start
-            enabled: BTreeSet::from([FAKE_LINES.timer]),
+            // every line is masked until the kernel enables it
+            enabled: BTreeSet::new(),
             ended: Vec::new(),
+            configured: Vec::new(),
+            refuse_line: None,
+            no_console_irq: false,
+            devices: Vec::new(),
+            wires: Vec::new(),
             now: 1_000_000,
             seed: 7,
             _frame: core::marker::PhantomData,
@@ -93,6 +135,29 @@ impl<F> FakeHal<F> {
     }
 }
 
+impl<F> FakeHal<F> {
+    /// Put a simulated device behind the window at `base`, with its
+    /// interrupt output on `line`.
+    pub fn attach(&mut self, base: u64, len: u64, dev: Box<dyn FakeDevice>, line: u32, asserted: Rc<dyn Fn() -> bool>) {
+        self.devices.push((base, len, dev));
+        self.wires.push(Wire { line, asserted });
+    }
+
+    /// The controller looks at its inputs: a device that is asking, on a
+    /// line that is unmasked and not already pending, becomes a pending
+    /// interrupt. Tests call this when "the interrupt arrives"; until then
+    /// a device that has finished its work is just a device with its line
+    /// raised.
+    pub fn sample(&mut self) {
+        for w in &self.wires {
+            let line = Raised::Line(w.line);
+            if (w.asserted)() && self.enabled.contains(&w.line) && !self.pending.contains(&line) {
+                self.pending.push_back(line);
+            }
+        }
+    }
+}
+
 impl<F> PhysMem for FakeHal<F> {
     fn read(&self, pa: u64, buf: &mut [u8]) {
         self.mem.read(pa, buf);
@@ -102,7 +167,7 @@ impl<F> PhysMem for FakeHal<F> {
     }
 }
 
-impl<F: UserFrame> Hal for FakeHal<F> {
+impl<F: UserFrame + 'static> Hal for FakeHal<F> {
     type Frame = F;
     fn console_write(&mut self, bytes: &[u8]) {
         self.out.extend_from_slice(bytes);
@@ -113,21 +178,11 @@ impl<F: UserFrame> Hal for FakeHal<F> {
     fn console_rx_irq(&mut self, on: bool) {
         self.console_irq = on;
     }
-    fn irq_lines(&self) -> Lines {
-        FAKE_LINES
+    fn timer_irq(&self) -> IrqSpec {
+        IrqSpec::new(&FAKE_TIMER).unwrap_or_default().with_parent(FAKE_GIC)
     }
-    fn irq_claim(&mut self) -> Option<Raised> {
-        self.pending.pop_front()
-    }
-    fn irq_end(&mut self, line: u32) {
-        self.ended.push(line);
-    }
-    fn irq_set_enabled(&mut self, line: u32, on: bool) {
-        if on {
-            self.enabled.insert(line);
-        } else {
-            self.enabled.remove(&line);
-        }
+    fn console_irq(&self) -> Option<IrqSpec> {
+        (!self.no_console_irq).then(|| IrqSpec::new(&FAKE_CONSOLE).unwrap_or_default().with_parent(FAKE_GIC))
     }
     fn now_ns(&self) -> u64 {
         self.now
@@ -141,5 +196,49 @@ impl<F: UserFrame> Hal for FakeHal<F> {
     }
     fn hwcap(&self) -> (u64, u64) {
         (3, 0)
+    }
+}
+
+impl<F> IrqChip for FakeHal<F> {
+    fn irq_resolve(&self, spec: &IrqSpec) -> Result<Line, IrqError> {
+        Gic { phandle: FAKE_GIC }.translate(spec)
+    }
+    fn irq_configure(&mut self, line: Line) -> Result<(), IrqError> {
+        if self.refuse_line == Some(line.number) {
+            return Err(IrqError::BadTrigger);
+        }
+        self.configured.push(line);
+        Ok(())
+    }
+    fn irq_set_enabled(&mut self, line: u32, on: bool) {
+        if on {
+            self.enabled.insert(line);
+        } else {
+            self.enabled.remove(&line);
+        }
+    }
+    fn irq_claim(&mut self) -> Option<Raised> {
+        self.pending.pop_front()
+    }
+    fn irq_end(&mut self, line: u32) {
+        self.ended.push(line);
+    }
+}
+
+impl<F> DevIo for FakeHal<F> {
+    fn mmio_read(&mut self, pa: u64, width: Width) -> Option<u64> {
+        let Self { devices, mem, .. } = self;
+        devices.iter_mut().find(|(b, l, _)| pa >= *b && pa + width.bytes() <= *b + *l).map(|(b, _, d)| d.read(pa - *b, width, mem))
+    }
+    fn mmio_write(&mut self, pa: u64, width: Width, value: u64) -> bool {
+        let Self { devices, mem, .. } = self;
+        devices.iter_mut().find(|(b, l, _)| pa >= *b && pa + width.bytes() <= *b + *l).map(|(b, _, d)| d.write(pa - *b, width, value, mem)).is_some()
+    }
+    fn barrier(&mut self, _kind: Barrier) {}
+    fn clock_ns(&self) -> u64 {
+        self.now
+    }
+    fn log(&mut self, args: core::fmt::Arguments) {
+        self.out.extend_from_slice(format!("[mos] {args}\r\n").as_bytes());
     }
 }

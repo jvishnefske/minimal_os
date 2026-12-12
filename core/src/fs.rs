@@ -9,7 +9,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::abi::{self, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFMT, S_IFREG, S_IFSOCK, Stat, Timespec};
+use crate::abi::{self, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFMT, S_IFREG, S_IFSOCK, Stat, Timespec};
 use crate::cpio;
 use crate::errno::{Errno, KResult};
 use crate::mm::Blob;
@@ -27,9 +27,12 @@ pub const PATH_MAX: usize = 4096;
 /// Symbolic links followed before giving up with `ELOOP`.
 const MAX_LINKS: u32 = 40;
 
-/// Character devices.
+/// Devices: the character devices, and the block devices of the block
+/// registry.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Dev {
+    /// `/dev/blkN`: the block device with index N in the registry
+    Block(u32),
     /// `/dev/null`
     Null,
     /// `/dev/zero`
@@ -46,6 +49,8 @@ impl Dev {
     /// `major << 8 | minor`, as Linux numbers these devices.
     pub fn rdev(self) -> u32 {
         match self {
+            // major 254: the top of the range Linux leaves for local use
+            Dev::Block(n) => 0xfe00 | (n & 0xff),
             Dev::Null => 0x0103,
             Dev::Zero => 0x0105,
             Dev::Full => 0x0107,
@@ -369,6 +374,7 @@ impl Tmpfs {
     /// Create a special file: device, FIFO, socket or `/proc` node.
     pub fn mknod(&mut self, dir: Ino, name: &[u8], mode: u32, kind: Kind) -> KResult<Ino> {
         let ty = match &kind {
+            Kind::Dev(Dev::Block(_)) => S_IFBLK,
             Kind::Dev(_) => S_IFCHR,
             Kind::Fifo(_) => S_IFIFO,
             Kind::Socket(_) => S_IFSOCK,

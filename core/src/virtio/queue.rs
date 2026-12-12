@@ -44,10 +44,6 @@ pub struct Done<P> {
     pub payload: P,
 }
 
-/// What [`SplitQueue::wait_for`] returns: the awaited completion and the
-/// others collected meanwhile, or the error and the others.
-pub type Waited<P> = Result<(Done<P>, Vec<Done<P>>), (DevError, Vec<Done<P>>)>;
-
 #[derive(Debug)]
 struct Outstanding<P> {
     token: u64,
@@ -108,8 +104,8 @@ impl<P> SplitQueue<P> {
         self.outstanding.iter().filter(|o| o.is_some()).count()
     }
 
-    /// Whether the device misbehaved, asked for a reset, or timed out; a
-    /// broken queue takes no requests and collects no completions.
+    /// Whether the device misbehaved or asked for a reset; a broken queue
+    /// takes no requests and collects no completions.
     pub fn is_broken(&self) -> bool {
         self.broken
     }
@@ -193,13 +189,15 @@ impl<P> SplitQueue<P> {
     }
 
     /// Collect every completion the device has published since the last
-    /// poll (VM-14). A completion naming a head that is not outstanding, or
+    /// call (VM-14). This reads the used ring once and never waits: the
+    /// driver calls it when the device's interrupt said there is news
+    /// (VM-17). A completion naming a head that is not outstanding, or
     /// a device index that ran further ahead than the queue size, is a
     /// device error: the queue is marked broken and processing stops; the
     /// completions collected before it are still returned. A broken queue
     /// returns `Io`. The device's needs-reset status is checked afterwards
     /// (VM-7).
-    pub fn poll<H: DevIo>(&mut self, io: &mut H) -> DevResult<Vec<Done<P>>> {
+    pub fn reap<H: DevIo>(&mut self, io: &mut H) -> DevResult<Vec<Done<P>>> {
         if self.broken {
             return Err(DevError::Io);
         }
@@ -231,37 +229,6 @@ impl<P> SplitQueue<P> {
         }
         self.check_device(io)?;
         Ok(done)
-    }
-
-    /// Poll until the completion for `token` arrives (VM-17) or `timeout_ns`
-    /// of the HAL clock pass. Returns it with any other completions
-    /// collected meanwhile. A timeout marks the queue broken and is an `Io`
-    /// error, as is a queue that breaks while waiting; completions collected
-    /// before either are lost to the caller only if it does not use
-    /// [`SplitQueue::poll`] itself.
-    pub fn wait_for<H: DevIo>(&mut self, io: &mut H, token: u64, timeout_ns: u64) -> Waited<P> {
-        let start = io.clock_ns();
-        let mut others = Vec::new();
-        loop {
-            match self.poll(io) {
-                Ok(batch) => {
-                    for d in batch {
-                        others.push(d);
-                    }
-                    if let Some(p) = others.iter().position(|d| d.token == token) {
-                        let mine = others.remove(p);
-                        return Ok((mine, others));
-                    }
-                }
-                Err(e) => return Err((e, others)),
-            }
-            if io.clock_ns().saturating_sub(start) >= timeout_ns {
-                let i = self.index;
-                io.log(format_args!("virtio: queue {i}: request timed out"));
-                self.broken = true;
-                return Err((DevError::Io, others));
-            }
-        }
     }
 
     /// Take back every outstanding chain's token and buffers, so they can

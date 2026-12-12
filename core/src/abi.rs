@@ -78,6 +78,7 @@ mod consts {
 
     pub const DT_FIFO: u8 = 1;
     pub const DT_CHR: u8 = 2;
+    pub const DT_BLK: u8 = 6;
     pub const DT_DIR: u8 = 4;
     pub const DT_REG: u8 = 8;
     pub const DT_LNK: u8 = 10;
@@ -143,6 +144,12 @@ mod consts {
     pub const TIOCGWINSZ: u64 = 0x5413;
     pub const TIOCSWINSZ: u64 = 0x5414;
     pub const FIONREAD: u64 = 0x541b;
+    /// block device: logical block size, as a 32-bit integer
+    pub const BLKSSZGET: u64 = 0x1268;
+    /// block device: whether it is read-only, as a 32-bit integer
+    pub const BLKROGET: u64 = 0x125e;
+    /// block device: size in bytes, as a 64-bit integer
+    pub const BLKGETSIZE64: u64 = 0x8008_1272;
     pub const FIONBIO: u64 = 0x5421;
     pub const FIONCLEX: u64 = 0x5450;
     pub const FIOCLEX: u64 = 0x5451;
@@ -374,6 +381,7 @@ pub fn dtype(mode: u32) -> u8 {
         S_IFDIR => DT_DIR,
         S_IFLNK => DT_LNK,
         S_IFCHR => DT_CHR,
+        S_IFBLK => DT_BLK,
         S_IFIFO => DT_FIFO,
         S_IFSOCK => DT_SOCK,
         _ => DT_REG,
@@ -485,6 +493,7 @@ mod tests {
         assert_eq!(dirent64(1, 1, DT_REG, b"12345").len(), 32);
         assert_eq!(dtype(S_IFLNK | 0o777), DT_LNK);
         assert_eq!(dtype(S_IFCHR), DT_CHR);
+        assert_eq!(dtype(S_IFBLK), DT_BLK);
         assert_eq!(dtype(S_IFIFO), DT_FIFO);
         assert_eq!(dtype(S_IFSOCK), DT_SOCK);
         assert_eq!(dtype(S_IFREG), DT_REG);

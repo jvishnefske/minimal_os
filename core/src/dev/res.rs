@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Resource handles: register windows, DMA memory and interrupt lines.
+//! Resource handles: register windows, DMA memory and interrupts.
 //!
 //! Every method checks the binding's liveness first (DM-12), then the
 //! bounds, and only then reaches the HAL. The `*_quiesce` variants are for
@@ -9,7 +9,8 @@ use alloc::sync::Arc;
 
 use super::life::{Life, Quiesce};
 use super::{DevError, DevResult};
-use crate::hal::{Barrier, DevIo, IrqSpec, Width};
+use crate::hal::{Barrier, DevIo, Width};
+use crate::irq::{IrqId, Line};
 use crate::mm::PAGE;
 
 /// A window of device registers (DM-16). Copies share the binding's
@@ -189,29 +190,38 @@ impl DmaBuf {
     }
 }
 
-/// One interrupt line of a device (DM-18). The first version completes
-/// device work by polling; the handle exists so drivers can be written
-/// against it.
+/// A device's interrupt, requested during bind (DM-18): the registration
+/// in the kernel's dispatch table and the controller line behind it. The
+/// model frees the registration and masks the line when the binding ends.
 #[derive(Clone, Debug)]
 pub struct IrqHandle {
-    spec: IrqSpec,
+    id: IrqId,
+    line: Line,
     life: Arc<Life>,
 }
 
 impl IrqHandle {
-    pub(crate) fn new(spec: IrqSpec, life: Arc<Life>) -> Self {
-        IrqHandle { spec, life }
+    pub(crate) fn new(id: IrqId, line: Line, life: Arc<Life>) -> Self {
+        IrqHandle { id, line, life }
     }
 
-    /// The line's specifier.
-    pub fn spec(&self) -> IrqSpec {
-        self.spec
+    /// The registration in the dispatch table.
+    pub fn id(&self) -> IrqId {
+        self.id
     }
 
-    /// Enable or disable the line. `Unsupported` when the HAL has no
-    /// interrupt routing for it.
+    /// The controller line and its trigger mode.
+    pub fn line(&self) -> Line {
+        self.line
+    }
+
+    /// Unmask or mask the line at the interrupt controller. On an
+    /// edge-triggered line, unmask before the device is allowed to
+    /// interrupt: an edge that arrives while the line is masked may be
+    /// lost.
     pub fn set_enabled<H: DevIo>(&self, io: &mut H, on: bool) -> DevResult<()> {
         self.life.check(None)?;
-        if io.irq_set_enabled(self.spec, on) { Ok(()) } else { Err(DevError::Unsupported) }
+        io.irq_set_enabled(self.line.number, on);
+        Ok(())
     }
 }

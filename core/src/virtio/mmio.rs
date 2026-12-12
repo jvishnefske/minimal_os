@@ -9,13 +9,16 @@
 
 use alloc::boxed::Box;
 use alloc::format;
+use alloc::sync::Arc;
 use alloc::vec;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use super::queue::SplitQueue;
 use super::{bit, feature, status};
 use crate::dev::regs::Writable;
-use crate::dev::{BindCx, Bound, DevError, DevResult, Driver, Id, Identity, Quiesce, RegWindow, Resource, UnbindCx};
+use crate::dev::{BindCx, Bound, DevError, DevResult, Driver, Id, Identity, IrqHandle, Quiesce, RegWindow, Resource, UnbindCx};
 use crate::hal::{DevIo, Width};
+use crate::irq::IrqReturn;
 use crate::mm::PAGE;
 
 crate::registers! {
@@ -75,6 +78,12 @@ pub const VERSION_MODERN: u32 = 2;
 pub const CONFIG: u64 = 0x100;
 /// The register block's size as described by the platform.
 pub const REGION: u64 = 0x200;
+
+/// Interrupt cause: the device used a buffer of some queue.
+pub const INT_USED_RING: u32 = 1;
+/// Interrupt cause: the device changed its configuration (or its status:
+/// this is how it reports that it needs a reset).
+pub const INT_CONFIG: u32 = 2;
 
 /// How long a reset may take to read back.
 pub const RESET_TIMEOUT_NS: u64 = 100_000_000;
@@ -136,6 +145,36 @@ pub fn reset<H: DevIo>(win: &RegWindow, io: &mut H, q: Option<&Quiesce>) -> DevR
 /// Whether the device reports that it needs a reset (VM-7).
 pub fn needs_reset<H: DevIo>(win: &RegWindow, io: &mut H) -> DevResult<bool> {
     Ok(win.get::<Status, H>(io)? & status::DEVICE_NEEDS_RESET != 0)
+}
+
+/// Read the interrupt causes and acknowledge them (VM-18). After this the
+/// device has withdrawn its request, unless something new happened since
+/// the read: that raises the line again.
+pub fn ack_interrupt<H: DevIo>(win: &RegWindow, io: &mut H) -> DevResult<u32> {
+    let causes = win.get::<InterruptStatus, H>(io)?;
+    if causes != 0 {
+        win.set::<InterruptAck, H>(io, causes)?;
+    }
+    Ok(causes)
+}
+
+/// What a device's interrupt handler has seen since the driver last asked
+/// (VM-18): the union of the causes it acknowledged. The handler only
+/// acknowledges and notes; the task that waits for the device reads the
+/// used ring when it finds a notice here, and never otherwise.
+#[derive(Clone, Debug, Default)]
+pub struct Notice(Arc<AtomicU32>);
+
+impl Notice {
+    /// Take the causes seen since the last call; 0 when the device has not
+    /// interrupted.
+    pub fn take(&self) -> u32 {
+        self.0.swap(0, Ordering::SeqCst)
+    }
+
+    fn add(&self, causes: u32) {
+        self.0.fetch_or(causes, Ordering::SeqCst);
+    }
 }
 
 /// One virtio device's transport, held by its device-type driver.
@@ -294,14 +333,28 @@ impl Transport {
         Ok(())
     }
 
-    /// Read and acknowledge the interrupt causes (for the interrupt path,
-    /// VM-18).
-    pub fn ack_interrupt<H: DevIo>(&self, io: &mut H) -> DevResult<u32> {
-        let causes = self.win.get::<InterruptStatus, H>(io)?;
-        if causes != 0 {
-            self.win.set::<InterruptAck, H>(io, causes)?;
-        }
-        Ok(causes)
+    /// Request the device's interrupt, resource `res` of the record being
+    /// bound, under `name` (VM-18). The handler reads the interrupt status
+    /// and acknowledges it, which makes the device release its line before
+    /// the controller's end-of-interrupt, records the causes in the
+    /// [`Notice`] and wakes whoever waits; an interrupt that finds no cause
+    /// is reported as not the device's. The line is still masked: enable it
+    /// with the handle before the device is told the driver is ready.
+    pub fn interrupt<H: DevIo + 'static, S>(&self, cx: &mut BindCx<'_, H, S>, res: usize, name: &str) -> DevResult<(IrqHandle, Notice)> {
+        let notice = Notice::default();
+        let (win, seen) = (self.win.clone(), notice.clone());
+        let irq = cx.request_irq(
+            res,
+            name,
+            Box::new(move |io: &mut H| match ack_interrupt(&win, io) {
+                Ok(0) | Err(_) => IrqReturn::None,
+                Ok(causes) => {
+                    seen.add(causes);
+                    IrqReturn::Wake
+                }
+            }),
+        )?;
+        Ok((irq, notice))
     }
 }
 
@@ -362,7 +415,9 @@ impl<H: DevIo, S> Driver<H, S> for MmioDriver {
         let name = format!("{}/virtio", rec.name);
         let win = cx.window(wi)?;
         let id = identify(&win, cx.io())?;
-        if id.version != VERSION_MODERN {
+        // an empty slot is bound whatever its transport version says, so
+        // that nobody else takes its registers: there is nothing to drive
+        if id.device_type != super::device_type::NONE && id.version != VERSION_MODERN {
             let v = id.version;
             cx.io().log(format_args!("virtio-mmio: transport version {v} is not supported"));
             return Err(DevError::BindFailed("unsupported transport version"));

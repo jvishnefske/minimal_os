@@ -17,6 +17,7 @@ use crate::nr::Sys;
 use crate::task::{Pid, State};
 use crate::testutil::FakeHal;
 
+mod blkio;
 mod block;
 mod devmodel;
 pub(crate) mod fakedev;
@@ -136,9 +137,18 @@ fn initramfs(arch: Arch) -> &'static [u8] {
 impl<F: TestFrame> Sim<F> {
     /// Boot with the kernel command line `cmdline`.
     pub fn boot_with(cmdline: &str) -> Self {
+        Self::boot_on(FakeHal::default(), Vec::new(), cmdline)
+    }
+
+    /// Boot on the machine `hal`, whose firmware describes the devices
+    /// `nodes`, with the kernel command line `cmdline`.
+    pub fn boot_on(hal: FakeHal<F>, nodes: Vec<crate::dev::platform::Node>, cmdline: &str) -> Self {
         let mut frames = FrameAlloc::new(0x10_0000, 0x400_0000);
         frames.add_free(0x10_0000, 0x400_0000);
-        let mut k = Kernel::new(FakeHal::<F>::default(), frames, 0);
+        let mut k = Kernel::new(hal, frames, 0);
+        if !nodes.is_empty() {
+            k.add_devices(nodes);
+        }
         k.boot(initramfs(F::ARCH), &Cmdline::parse(cmdline)).expect("boot");
         let mut sim = Sim { k, shutdown: None, cursor: BTreeMap::new() };
         sim.pump();

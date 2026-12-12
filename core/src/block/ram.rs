@@ -75,7 +75,7 @@ impl<H: DevIo> Backend<H> for RamDisk {
         Ok(())
     }
 
-    fn poll(&mut self, _io: &mut H) -> Vec<Completion> {
+    fn reap(&mut self, _io: &mut H) -> Vec<Completion> {
         core::mem::take(&mut self.done)
     }
 

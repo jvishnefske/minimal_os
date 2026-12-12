@@ -20,13 +20,14 @@ pub mod regs;
 mod res;
 
 pub use life::Quiesce;
-pub use model::{BindCx, Bound, DevId, DeviceModel, Driver, Env, IrqFn, Record, Released, State, UnbindCx};
+pub use model::{BindCx, Bound, DevId, DeviceModel, Driver, Env, Record, Released, State, UnbindCx};
 pub use res::{DmaBuf, IrqHandle, RegWindow};
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::hal::IrqSpec;
+use crate::irq::IrqError;
 
 /// Why a driver-model operation failed. Errors are values, never panics.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -59,6 +60,8 @@ pub enum DevError {
     QueueFull,
     /// the operation is not valid in the record's current state
     BadState,
+    /// the interrupt could not be resolved, configured or registered
+    Irq(IrqError),
 }
 
 /// Result of a driver-model operation.
@@ -115,7 +118,8 @@ impl Identity {
 pub enum Resource {
     /// a physical range of device registers: `(base, length)`
     Window(u64, u64),
-    /// an interrupt line
+    /// an interrupt, as firmware describes it; the machine's irq domain
+    /// turns it into a controller line when a driver requests it
     Irq(IrqSpec),
     /// access to a register window owned by the parent device's binding
     /// (for example the transport a virtio device sits on)

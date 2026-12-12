@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 
 use super::IO_MAX;
 use crate::abi::{self, Packer};
+use crate::block::BlockId;
 use crate::errno::{Errno, KResult};
 use crate::fs::Dev;
 use crate::hal::Hal;
@@ -16,7 +17,7 @@ use crate::tty::Termios;
 impl<H: Hal> Kernel<H> {
     /// Read up to `max` bytes from open file `ofd`, at `offset` or at (and
     /// advancing) the file position.
-    pub(crate) fn do_read(&mut self, ofd: usize, max: usize, offset: Option<u64>) -> Result<Vec<u8>, SysErr> {
+    pub(crate) fn do_read(&mut self, tid: Pid, ofd: usize, max: usize, offset: Option<u64>) -> Result<Vec<u8>, SysErr> {
         let max = max.min(IO_MAX);
         let f = self.ofds.get(ofd).ok_or(Errno::EBADF)?;
         if !f.can_read() {
@@ -36,6 +37,10 @@ impl<H: Hal> Kernel<H> {
                 s[start..(start + max).min(s.len())].to_vec()
             }
             FileKind::Dir(_) => return Err(Errno::EISDIR.into()),
+            FileKind::Dev(Dev::Block(n)) => {
+                let id = BlockId(*n as usize);
+                self.blk_read(tid, id, pos, max)?
+            }
             FileKind::Dev(Dev::Null) => Vec::new(),
             FileKind::Dev(Dev::Zero | Dev::Full) => vec![0u8; max],
             FileKind::Dev(Dev::Random) => {
@@ -100,7 +105,7 @@ impl<H: Hal> Kernel<H> {
         };
         if offset.is_none()
             && let Some(f) = self.ofds.get_mut(ofd)
-            && matches!(f.kind, FileKind::File(_) | FileKind::Snapshot(_))
+            && matches!(f.kind, FileKind::File(_) | FileKind::Snapshot(_) | FileKind::Dev(Dev::Block(_)))
         {
             f.pos += data.len() as u64;
         }
@@ -124,6 +129,16 @@ impl<H: Hal> Kernel<H> {
                     None => f.pos,
                 };
                 let n = self.fs.write(ino, pos, data)?;
+                if offset.is_none()
+                    && let Some(f) = self.ofds.get_mut(ofd)
+                {
+                    f.pos = pos + n as u64;
+                }
+                Ok(n)
+            }
+            FileKind::Dev(Dev::Block(n)) => {
+                let (id, pos) = (BlockId(*n as usize), offset.unwrap_or(f.pos));
+                let n = self.blk_write(tid, id, pos, data)?;
                 if offset.is_none()
                     && let Some(f) = self.ofds.get_mut(ofd)
                 {
@@ -185,7 +200,7 @@ impl<H: Hal> Kernel<H> {
                 self.sock_recv(tid, ofd, s, (len as usize).min(IO_MAX), 0)?.data
             }
             Some(FileKind::Socket(_)) => return Err(Errno::ESPIPE.into()),
-            _ => self.do_read(ofd, len as usize, off)?,
+            _ => self.do_read(tid, ofd, len as usize, off)?,
         };
         self.uwrite(tid, buf, &data)?;
         Ok(data.len() as u64)
@@ -215,7 +230,7 @@ impl<H: Hal> Kernel<H> {
         let ofd = self.ofd_of(tid, fd)?;
         let vecs = self.iovecs(tid, iov, cnt)?;
         let total: usize = vecs.iter().map(|v| v.1).fold(0, usize::saturating_add);
-        let data = self.do_read(ofd, total, off)?;
+        let data = self.do_read(tid, ofd, total, off)?;
         let mut done = 0;
         for (ptr, len) in vecs {
             let n = len.min(data.len() - done);
@@ -245,6 +260,10 @@ impl<H: Hal> Kernel<H> {
             FileKind::File(ino) => self.fs.stat(*ino)?.size as i64,
             FileKind::Snapshot(s) => s.len() as i64,
             FileKind::Dir(_) => 0,
+            FileKind::Dev(Dev::Block(n)) => {
+                let id = BlockId(*n as usize);
+                self.blk_geometry(id)?.bytes().unwrap_or(u64::MAX).min(i64::MAX as u64) as i64
+            }
             FileKind::Dev(Dev::Null | Dev::Zero | Dev::Full | Dev::Random) => return Ok(0),
             _ => return Err(Errno::ESPIPE.into()),
         };
@@ -263,6 +282,18 @@ impl<H: Hal> Kernel<H> {
             f.pos = new as u64;
         }
         Ok(new as u64)
+    }
+
+    /// `fsync` and `fdatasync`.
+    pub(crate) fn sys_fsync(&mut self, tid: Pid, fd: i32) -> SysResult {
+        let ofd = self.ofd_of(tid, fd)?;
+        match self.ofds.get(ofd).map(|f| &f.kind) {
+            Some(FileKind::Dev(Dev::Block(n))) => {
+                let id = BlockId(*n as usize);
+                self.blk_flush(tid, id)
+            }
+            _ => Ok(0),
+        }
     }
 
     pub(crate) fn sys_close(&mut self, tid: Pid, fd: i32) -> SysResult {
@@ -438,6 +469,10 @@ impl<H: Hal> Kernel<H> {
             self.uwrite(tid, arg, &n.to_le_bytes())?;
             return Ok(0);
         }
+        if let FileKind::Dev(Dev::Block(n)) = kind {
+            let id = BlockId(*n as usize);
+            return self.blk_ioctl(tid, id, req, arg);
+        }
         if !matches!(kind, FileKind::Dev(Dev::Console)) {
             return Err(Errno::ENOTTY.into());
         }
@@ -476,6 +511,13 @@ impl<H: Hal> Kernel<H> {
     /// engine behind `sendfile`, `splice` and `copy_file_range`.
     fn transfer(&mut self, tid: Pid, src: usize, src_off: Option<u64>, dst: usize, dst_off: Option<u64>, len: u64) -> Result<usize, SysErr> {
         let len = (len as usize).min(crate::pipe::PIPE_BUF * 8);
+        // A block device transfer parks the thread and the call runs again
+        // from the top: it can be one side of a read or a write, not both
+        // sides of a copy.
+        let is_block = |k: &Self, ofd: usize| matches!(k.ofds.get(ofd).map(|f| &f.kind), Some(FileKind::Dev(Dev::Block(_))));
+        if is_block(self, src) || is_block(self, dst) {
+            return Err(Errno::EINVAL.into());
+        }
         // A pipe destination must have room for what is taken from the
         // source, or bytes would be lost: wait for room first.
         if let Some(FileKind::PipeW(p)) = self.ofds.get(dst).map(|f| &f.kind) {
@@ -484,7 +526,7 @@ impl<H: Hal> Kernel<H> {
                 return if self.ofds.get(dst).is_some_and(|f| f.nonblock()) { Err(Errno::EAGAIN.into()) } else { self.block(None) };
             }
         }
-        let data = self.do_read(src, len, src_off)?;
+        let data = self.do_read(tid, src, len, src_off)?;
         let mut done = 0;
         while done < data.len() {
             match self.do_write(tid, dst, &data[done..], dst_off.map(|o| o + done as u64)) {

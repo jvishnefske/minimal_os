@@ -4,6 +4,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use crate::abi;
+use crate::block::BlockId;
 use crate::fs::{Dev, Ino};
 
 /// Process and thread ids.
@@ -151,6 +152,17 @@ pub fn default_action(sig: i32) -> DefaultAction {
     }
 }
 
+/// A block device request a thread waits for (`syscall/blk.rs`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct BlkWait {
+    /// the device
+    pub dev: BlockId,
+    /// the request's token
+    pub token: u64,
+    /// when the kernel gives up on the device (monotonic ns)
+    pub deadline: u64,
+}
+
 /// Why a thread is not runnable.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Block {
@@ -211,6 +223,8 @@ pub struct Thread<F> {
     pub name: Vec<u8>,
     /// The `vfork` child this thread is waiting for.
     pub vfork_child: Option<Pid>,
+    /// The block device request its system call has in flight.
+    pub blk: Option<BlkWait>,
 }
 
 /// Lifecycle of a process.

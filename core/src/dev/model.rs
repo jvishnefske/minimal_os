@@ -16,17 +16,21 @@ use alloc::vec::Vec;
 use super::life::{Life, Quiesce};
 use super::res::{DmaBuf, IrqHandle, RegWindow};
 use super::{Bus, DevError, DevResult, Id, Identity, Resource};
-use crate::hal::{DevIo, IrqSpec};
+use crate::hal::DevIo;
+use crate::irq::{DevHandler, IrqId, Line, Registrar};
 use crate::mm::{FrameAlloc, PAGE};
 
 /// What drivers and the model work with: the HAL, the frame allocator (for
-/// DMA memory) and `S`, the subsystems drivers register their devices with
-/// (for example the block registry, spec 03).
+/// DMA memory), the kernel's interrupt dispatch table and `S`, the
+/// subsystems drivers register their devices with (for example the block
+/// registry, spec 03).
 pub struct Env<'a, H, S> {
-    /// register access, barriers, clock, log
+    /// register access, barriers, clock, interrupt controller, log
     pub io: &'a mut H,
     /// where DMA frames come from and go back to
     pub frames: &'a mut FrameAlloc,
+    /// the one registry of interrupt handlers
+    pub irqs: &'a mut dyn Registrar<H>,
     /// the subsystems drivers register with
     pub subsys: &'a mut S,
 }
@@ -106,27 +110,25 @@ pub trait Bound<H: DevIo, S> {
 /// One resource given back when a binding ended, for diagnostics and tests.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Released {
-    /// an interrupt line's handler was removed and the line disabled
-    IrqOff(IrqSpec),
+    /// an interrupt's handler was removed from the dispatch table and its
+    /// controller line (this number) masked
+    IrqOff(u32),
     /// a register window was ungranted
     Window(u64),
     /// a DMA frame went back to the allocator
     Dma(u64),
 }
 
-/// An interrupt handler a driver registered.
-pub type IrqFn<H> = Box<dyn FnMut(&mut H)>;
-
-enum Grant<H> {
+enum Grant {
     Window(u64, u64),
     Dma(u64),
-    Irq(IrqSpec, Option<IrqFn<H>>),
+    Irq(IrqId, Line),
 }
 
 struct Binding<H: DevIo, S> {
     driver: usize,
     life: Arc<Life>,
-    grants: Vec<Grant<H>>,
+    grants: Vec<Grant>,
     state: Option<Box<dyn Bound<H, S>>>,
     children: Vec<DevId>,
 }
@@ -142,11 +144,12 @@ struct ChildSpec {
 pub struct BindCx<'a, H, S> {
     io: &'a mut H,
     frames: &'a mut FrameAlloc,
+    irqs: &'a mut dyn Registrar<H>,
     subsys: &'a mut S,
     record: &'a Record,
     life: &'a Arc<Life>,
     granted: &'a mut Vec<(u64, u64, DevId)>,
-    grants: &'a mut Vec<Grant<H>>,
+    grants: &'a mut Vec<Grant>,
     children: &'a mut Vec<ChildSpec>,
 }
 
@@ -190,29 +193,31 @@ impl<H: DevIo, S> BindCx<'_, H, S> {
         }
     }
 
-    /// The interrupt line that is resource `i`.
-    pub fn irq(&mut self, i: usize) -> DevResult<IrqHandle> {
+    /// Request the interrupt that is resource `i` of the record (DM-18):
+    /// the machine's irq domain translates the firmware specifier into a
+    /// controller line, the line's trigger mode is programmed from the
+    /// specifier, and `handler` is registered for it in the kernel's
+    /// dispatch table under `name` (shown in `/proc/interrupts`). The line
+    /// stays masked until [`IrqHandle::set_enabled`].
+    ///
+    /// The handler runs in the kernel's interrupt context: interrupts
+    /// masked, between kernel paths. It gets the machine and must only make
+    /// its device withdraw the request and say what happened; on a
+    /// level-triggered line it must do that before it returns, because the
+    /// controller's end-of-interrupt follows. The model masks the line and
+    /// removes the handler before it releases the binding's resources.
+    pub fn request_irq(&mut self, i: usize, name: &str, handler: DevHandler<H>) -> DevResult<IrqHandle> {
         let Some(&Resource::Irq(spec)) = self.record.resources.get(i) else { return Err(DevError::OutOfRange) };
-        self.grants.push(Grant::Irq(spec, None));
-        Ok(IrqHandle::new(spec, self.life.clone()))
-    }
-
-    /// Register the one handler of an interrupt line this bind acquired.
-    /// The model removes it and disables the line before releasing the
-    /// binding's resources (DM-18).
-    pub fn irq_handler(&mut self, irq: &IrqHandle, handler: IrqFn<H>) -> DevResult<()> {
-        let slot = self.grants.iter_mut().find_map(|g| match g {
-            Grant::Irq(spec, h) if *spec == irq.spec() => Some(h),
-            _ => None,
-        });
-        match slot {
-            Some(h) if h.is_none() => {
-                *h = Some(handler);
-                Ok(())
-            }
-            Some(_) => Err(DevError::AlreadyGranted),
-            None => Err(DevError::OutOfRange),
+        let line = self.io.irq_resolve(&spec).map_err(DevError::Irq)?;
+        // registered first: a line somebody else has is refused before its
+        // configuration is touched
+        let id = self.irqs.request_irq(line, name, handler).map_err(DevError::Irq)?;
+        if let Err(e) = self.io.irq_configure(line) {
+            self.irqs.free_irq(id);
+            return Err(DevError::Irq(e));
         }
+        self.grants.push(Grant::Irq(id, line));
+        Ok(IrqHandle::new(id, line, self.life.clone()))
     }
 
     /// DMA memory of `bytes` bytes: one zeroed frame (DM-17). More than one
@@ -320,6 +325,11 @@ impl<H: DevIo, S> DeviceModel<H, S> {
         self.drivers.get(b.driver).map(|d| d.name())
     }
 
+    /// DMA frames the bound drivers hold (DM-17).
+    pub fn dma_frames(&self) -> usize {
+        self.bindings.iter().flatten().map(|b| b.grants.iter().filter(|g| matches!(g, Grant::Dma(_))).count()).sum()
+    }
+
     /// Create a record on a bus (DM-4, DM-5) and offer it to the registered
     /// drivers (DM-9).
     pub fn add_record(&mut self, env: &mut Env<'_, H, S>, name: String, identity: Identity, resources: Vec<Resource>) -> DevId {
@@ -398,6 +408,7 @@ impl<H: DevIo, S> DeviceModel<H, S> {
         let mut cx = BindCx {
             io: &mut *env.io,
             frames: &mut *env.frames,
+            irqs: &mut *env.irqs,
             subsys: &mut *env.subsys,
             record: &records[id.0],
             life: &life,
@@ -432,16 +443,16 @@ impl<H: DevIo, S> DeviceModel<H, S> {
         }
     }
 
-    /// Give back a binding's resources: interrupt handlers removed and lines
-    /// disabled first (DM-18), then everything in reverse order of
-    /// acquisition (DM-11, DM-13).
-    fn release(&mut self, env: &mut Env<'_, H, S>, id: DevId, mut grants: Vec<Grant<H>>) {
+    /// Give back a binding's resources: interrupt lines masked and their
+    /// handlers removed from the dispatch table first (DM-18), then
+    /// everything in reverse order of acquisition (DM-11, DM-13).
+    fn release(&mut self, env: &mut Env<'_, H, S>, id: DevId, grants: Vec<Grant>) {
         self.released.clear();
-        for g in grants.iter_mut() {
-            if let Grant::Irq(spec, handler) = g {
-                *handler = None;
-                env.io.irq_set_enabled(*spec, false);
-                self.released.push(Released::IrqOff(*spec));
+        for g in &grants {
+            if let Grant::Irq(irq, line) = *g {
+                env.io.irq_set_enabled(line.number, false);
+                env.irqs.free_irq(irq);
+                self.released.push(Released::IrqOff(line.number));
             }
         }
         for g in grants.into_iter().rev() {
@@ -509,25 +520,5 @@ impl<H: DevIo, S> DeviceModel<H, S> {
                 let _ = self.unbind(env, DevId(i));
             }
         }
-    }
-
-    /// Run the handler registered for an interrupt line, if a bound driver
-    /// registered one. Returns whether a handler ran.
-    pub fn dispatch_irq(&mut self, io: &mut H, spec: IrqSpec) -> bool {
-        for (i, b) in self.bindings.iter_mut().enumerate() {
-            let Some(b) = b else { continue };
-            if self.records[i].state != State::Bound {
-                continue;
-            }
-            for g in b.grants.iter_mut() {
-                if let Grant::Irq(s, Some(h)) = g
-                    && *s == spec
-                {
-                    h(io);
-                    return true;
-                }
-            }
-        }
-        false
     }
 }

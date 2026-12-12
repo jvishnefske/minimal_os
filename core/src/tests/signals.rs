@@ -6,7 +6,7 @@ const HANDLER: u64 = 0x40_1800;
 const RESTORER: u64 = 0x40_1900;
 
 /// Install `handler` for `sig` with `flags` (plus `SA_RESTORER`).
-fn sigaction<F: TestFrame>(sim: &mut Sim<F>, tid: Pid, sig: i32, handler: u64, flags: u64, mask: u64) -> i64 {
+pub(super) fn sigaction<F: TestFrame>(sim: &mut Sim<F>, tid: Pid, sig: i32, handler: u64, flags: u64, mask: u64) -> i64 {
     let act = sim.put(tid, &[handler.to_le_bytes(), (flags | abi::SA_RESTORER).to_le_bytes(), RESTORER.to_le_bytes(), mask.to_le_bytes()].concat());
     sim.sys(tid, Sys::RtSigaction, &[sig as u64, act, 0, 8])
 }
