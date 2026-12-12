@@ -114,10 +114,13 @@ pub enum Released {
     Dma(u64),
 }
 
+/// An interrupt handler a driver registered.
+pub type IrqFn<H> = Box<dyn FnMut(&mut H)>;
+
 enum Grant<H> {
     Window(u64, u64),
     Dma(u64),
-    Irq(IrqSpec, Option<Box<dyn FnMut(&mut H)>>),
+    Irq(IrqSpec, Option<IrqFn<H>>),
 }
 
 struct Binding<H: DevIo, S> {
@@ -197,7 +200,7 @@ impl<H: DevIo, S> BindCx<'_, H, S> {
     /// Register the one handler of an interrupt line this bind acquired.
     /// The model removes it and disables the line before releasing the
     /// binding's resources (DM-18).
-    pub fn irq_handler(&mut self, irq: &IrqHandle, handler: Box<dyn FnMut(&mut H)>) -> DevResult<()> {
+    pub fn irq_handler(&mut self, irq: &IrqHandle, handler: IrqFn<H>) -> DevResult<()> {
         let slot = self.grants.iter_mut().find_map(|g| match g {
             Grant::Irq(spec, h) if *spec == irq.spec() => Some(h),
             _ => None,

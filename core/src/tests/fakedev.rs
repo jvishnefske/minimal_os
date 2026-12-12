@@ -21,6 +21,10 @@ pub enum Ev {
     Barrier(Barrier),
     /// an interrupt line enabled or disabled
     Irq(IrqSpec, bool),
+    /// a memory read (only in the trace): address, length
+    MemRead(u64, usize),
+    /// a memory write (only in the trace): address, length
+    MemWrite(u64, usize),
 }
 
 /// A simulated device behind a register window.
@@ -60,6 +64,8 @@ pub struct FakeDevHal {
     pub logs: Vec<String>,
     /// whether interrupt routing exists
     pub irq_routing: bool,
+    /// when set, every event and every memory access, in order
+    pub trace: Option<RefCell<Vec<Ev>>>,
 }
 
 impl Default for FakeDevHal {
@@ -74,6 +80,7 @@ impl Default for FakeDevHal {
             tick: 1_000,
             logs: Vec::new(),
             irq_routing: true,
+            trace: None,
         }
     }
 }
@@ -99,6 +106,27 @@ impl FakeDevHal {
         self.logs.iter().any(|l| l.contains(s))
     }
 
+    fn note(&self, e: Ev) {
+        if let Some(t) = &self.trace {
+            t.borrow_mut().push(e);
+        }
+    }
+
+    fn event(&mut self, e: Ev) {
+        self.note(e);
+        self.events.push(e);
+    }
+
+    /// Start recording memory accesses too, in [`FakeDevHal::trace`].
+    pub fn start_trace(&mut self) {
+        self.trace = Some(RefCell::new(Vec::new()));
+    }
+
+    /// Stop tracing and return the trace.
+    pub fn take_trace(&mut self) -> Vec<Ev> {
+        self.trace.take().map(RefCell::into_inner).unwrap_or_default()
+    }
+
     /// The register accesses only.
     pub fn accesses(&self) -> Vec<Ev> {
         self.events.iter().copied().filter(|e| matches!(e, Ev::Read(..) | Ev::Write(..))).collect()
@@ -107,9 +135,11 @@ impl FakeDevHal {
 
 impl PhysMem for FakeDevHal {
     fn read(&self, pa: u64, buf: &mut [u8]) {
+        self.note(Ev::MemRead(pa, buf.len()));
         self.mem.read(pa, buf);
     }
     fn write(&mut self, pa: u64, data: &[u8]) {
+        self.note(Ev::MemWrite(pa, data.len()));
         self.mem.write(pa, data);
     }
 }
@@ -119,7 +149,7 @@ impl DevIo for FakeDevHal {
         if !self.allowed(pa, width) {
             return None;
         }
-        self.events.push(Ev::Read(pa, width));
+        self.event(Ev::Read(pa, width));
         let Self { devices, mem, regs, .. } = self;
         for (b, l, d) in devices.iter_mut() {
             if pa >= *b && pa < *b + *l {
@@ -133,7 +163,7 @@ impl DevIo for FakeDevHal {
         if !self.allowed(pa, width) {
             return false;
         }
-        self.events.push(Ev::Write(pa, width, value));
+        self.event(Ev::Write(pa, width, value));
         let Self { devices, mem, regs, .. } = self;
         for (b, l, d) in devices.iter_mut() {
             if pa >= *b && pa < *b + *l {
@@ -146,7 +176,7 @@ impl DevIo for FakeDevHal {
     }
 
     fn barrier(&mut self, kind: Barrier) {
-        self.events.push(Ev::Barrier(kind));
+        self.event(Ev::Barrier(kind));
     }
 
     fn clock_ns(&self) -> u64 {
@@ -156,7 +186,7 @@ impl DevIo for FakeDevHal {
     }
 
     fn irq_set_enabled(&mut self, irq: IrqSpec, on: bool) -> bool {
-        self.events.push(Ev::Irq(irq, on));
+        self.event(Ev::Irq(irq, on));
         self.irq_routing
     }
 

@@ -23,6 +23,8 @@ mod files;
 mod net;
 mod procs;
 mod signals;
+mod virtio;
+pub(crate) mod virtsim;
 
 /// What a test needs to fake traps on an architecture.
 pub trait TestFrame: UserFrame + 'static {

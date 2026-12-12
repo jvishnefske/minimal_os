@@ -19,7 +19,7 @@ pub mod regs;
 mod res;
 
 pub use life::Quiesce;
-pub use model::{BindCx, Bound, DevId, DeviceModel, Driver, Env, Record, Released, State, UnbindCx};
+pub use model::{BindCx, Bound, DevId, DeviceModel, Driver, Env, IrqFn, Record, Released, State, UnbindCx};
 pub use res::{DmaBuf, IrqHandle, RegWindow};
 
 use alloc::string::String;
