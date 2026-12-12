@@ -41,7 +41,8 @@ arg 2: two
 [mos] power off: exit status 0
 EOF
 
-# M2 to M4: memory, time, files, pipes, threads, futexes, fork, exec, signals
+# M2 to M4: memory, time, files, pipes, threads, futexes, fork, exec, signals,
+# preemption by the timer interrupt
 t selftest 0 "init=/bin/mos-run -- /bin/selftest" <<'EOF'
 ok   thread pointer
 ok   clock_nanosleep
@@ -54,8 +55,9 @@ ok   fork copies memory
 ok   execve
 ok   handler ran and returned
 ok   SIGSEGV handler gets si_addr
+ok   a spinning process is preempted
 unimplemented syscall 9999 (?)
-selftest: 51 passed, 0 failed
+selftest: 52 passed, 0 failed
 [run] exit code=0
 EOF
 

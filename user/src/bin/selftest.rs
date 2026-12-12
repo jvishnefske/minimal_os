@@ -253,6 +253,23 @@ fn signals() {
     check("kill of a missing process is ESRCH", sys(nr::KILL, &[9999, 0]) == -3);
 }
 
+fn preemption() {
+    // A child that never makes a syscall: only the timer interrupt can take
+    // the CPU away from it and let this process sleep, wake and kill it.
+    let pid = fork();
+    if pid == 0 {
+        loop {
+            core::hint::spin_loop();
+        }
+    }
+    let t0 = now_ns();
+    let req = [0u64, 30_000_000];
+    sys(nr::CLOCK_NANOSLEEP, &[1, 0, req.as_ptr() as usize, 0]);
+    let slept = now_ns() - t0;
+    let killed = sys(nr::KILL, &[pid as usize, 9]) == 0;
+    check("a spinning process is preempted", killed && wait(pid) & 0x7f == 9 && (30_000_000..2_000_000_000).contains(&slept));
+}
+
 extern "C" fn segv_exit(sig: i32, info: *const u64, _ctx: *const u8) {
     // SAFETY: si_addr is the third quadword of siginfo_t.
     let addr = unsafe { *info.add(2) };
@@ -275,6 +292,7 @@ fn mos_main(args: &Args) -> i32 {
     files();
     threads_and_processes();
     signals();
+    preemption();
     misc();
     let failed = FAILED.load(Ordering::Relaxed);
     println!("selftest: {} passed, {failed} failed", PASSED.load(Ordering::Relaxed));

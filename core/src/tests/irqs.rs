@@ -205,6 +205,42 @@ fn any_interrupt_from_user_mode_can_end_a_time_slice<F: TestFrame>() {
     assert!(sim.k.threads.contains_key(&c));
 }
 
+/// IRQ-5: a thread that never traps of its own accord loses the CPU when
+/// its time slice is over, with the tick arriving every millisecond. (The
+/// slice must not start again each time the thread is resumed after a tick.)
+fn a_spinning_thread_is_preempted_by_the_tick<F: TestFrame>() {
+    let mut sim = Sim::<F>::boot();
+    let c = sim.fork(1);
+    // thread 1 sleeps for 30 ms; the child spins in user mode
+    let ts = sim.put(1, &[0u64.to_le_bytes(), 30_000_000u64.to_le_bytes()].concat());
+    assert_eq!(sim.try_sys(1, Sys::ClockNanosleep, &[1, 0, ts, 0]), None);
+    // the machine loop: whoever runs is interrupted by the tick 1 ms later
+    let tick = |sim: &mut Sim<F>, tid: Pid| {
+        sim.k.hal.now += 1_000_000;
+        sim.k.hal.pending.push_back(Raised::Line(FAKE_LINES.timer));
+        sim.k.service_irqs(true);
+        sim.k.threads.get_mut(&tid).unwrap().frame.set_irq();
+        sim.k.handle_trap(tid);
+    };
+    tick(&mut sim, c);
+    let mut ticks = 1;
+    loop {
+        match sim.k.schedule() {
+            Next::Run(1) => break,
+            Next::Run(tid) => {
+                assert_eq!(tid, c);
+                tick(&mut sim, tid);
+                ticks += 1;
+                assert!(ticks < 200, "the sleeper never got the CPU back from the spinning thread");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    // woken at 30 ms, it runs when the spinner's 10 ms slice ends
+    assert!((30..=40).contains(&ticks), "{ticks}");
+    assert_eq!(sim.ret(1), Some(0));
+}
+
 both_arches!(
     a_blocked_console_read_wakes_on_the_interrupt_not_on_a_tick,
     poll_and_epoll_on_the_console_wake_on_the_interrupt,
@@ -214,4 +250,5 @@ both_arches!(
     proc_interrupts_reports_the_counters,
     without_the_console_interrupt_there_is_no_input,
     any_interrupt_from_user_mode_can_end_a_time_slice,
+    a_spinning_thread_is_preempted_by_the_tick,
 );

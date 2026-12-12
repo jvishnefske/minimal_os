@@ -135,7 +135,9 @@ pub struct Kernel<H: Hal> {
     pub(crate) next_pid: Pid,
     /// the running thread asked to go to the back of the run queue
     pub(crate) yield_now: bool,
+    /// when the current time slice began, and whose it is
     pub(crate) slice_start: u64,
+    pub(crate) slice_owner: Option<Pid>,
     pub(crate) unknown_logged: BTreeSet<u64>,
     pub(crate) rng: u64,
     /// advisory `flock` state by inode: holders (open file ids), exclusive
@@ -176,6 +178,7 @@ impl<H: Hal> Kernel<H> {
             next_pid: 1,
             yield_now: false,
             slice_start: 0,
+            slice_owner: None,
             unknown_logged: BTreeSet::new(),
             rng,
             flocks: BTreeMap::new(),
@@ -677,7 +680,13 @@ impl<H: Hal> Kernel<H> {
             if !self.deliver_signals(tid) {
                 continue;
             }
-            self.slice_start = self.hal.now_ns();
+            // A slice belongs to a thread, not to one stay in user mode: a
+            // thread resumed after an interrupt goes on with the slice it
+            // has, or no tick would ever find a slice used up.
+            if self.slice_owner != Some(tid) {
+                self.slice_owner = Some(tid);
+                self.slice_start = self.hal.now_ns();
+            }
             return Next::Run(tid);
         }
     }
@@ -704,6 +713,10 @@ impl<H: Hal> Kernel<H> {
             }
             Trap::Irq => preempt = self.hal.now_ns().saturating_sub(self.slice_start) >= SLICE_NS,
             Trap::Fault { signo, addr } => self.send_thread_signal(tid, signo, SigInfo { code: 1, value: addr, status: 0, forced: true }),
+        }
+        if preempt {
+            // whoever runs next, this thread included, starts a new slice
+            self.slice_owner = None;
         }
         if self.threads.get(&tid).is_some_and(|t| t.state == State::Running) {
             self.make_ready(tid, !preempt);
