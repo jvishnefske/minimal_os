@@ -1,6 +1,7 @@
 //! What the portable core needs from the machine.
 
 use crate::arch::UserFrame;
+use crate::irq::{Lines, Raised};
 
 /// Access to physical memory through the kernel's linear mapping.
 ///
@@ -27,15 +28,31 @@ pub trait PhysMem {
     }
 }
 
-/// The machine underneath the kernel: console, clocks and physical memory.
+/// The machine underneath the kernel: console, clocks, the interrupt
+/// controller and physical memory.
 pub trait Hal: PhysMem {
     /// The register frame of this machine's user mode.
     type Frame: UserFrame;
 
     /// Write bytes to the console (serial port).
     fn console_write(&mut self, bytes: &[u8]);
-    /// A received console byte, if one is waiting.
+    /// Take a received byte out of the console UART, if one is waiting.
+    /// The console interrupt handler calls this until it returns `None`,
+    /// which is what makes the UART withdraw its interrupt.
     fn console_read(&mut self) -> Option<u8>;
+    /// Make the console UART interrupt when it has received bytes (or stop).
+    fn console_rx_irq(&mut self, on: bool);
+    /// The interrupt lines of the built-in sources.
+    fn irq_lines(&self) -> Lines;
+    /// The next pending interrupt, acknowledged at the controller; `None`
+    /// when nothing is pending. A [`Raised::Line`] must be finished with
+    /// [`Hal::irq_end`] before the controller offers the next one.
+    fn irq_claim(&mut self) -> Option<Raised>;
+    /// End of interrupt for a claimed `line` (for the timer line this also
+    /// arms the next tick where the timer needs that).
+    fn irq_end(&mut self, line: u32);
+    /// Unmask or mask `line` at the interrupt controller.
+    fn irq_set_enabled(&mut self, line: u32, on: bool);
     /// Nanoseconds since boot, monotonic.
     fn now_ns(&self) -> u64;
     /// Wall-clock time at boot, in nanoseconds since the Unix epoch.

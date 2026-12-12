@@ -1,11 +1,12 @@
 //! The `Hal` implementation: physical memory through the linear mapping,
-//! the console and the clocks of the architecture layer; and the `DevIo`
-//! implementation drivers use: register access inside declared device
-//! windows, barriers, the clock and the log.
+//! the console, the interrupt controller and the clocks of the architecture
+//! layer; and the `DevIo` implementation drivers use: register access inside
+//! declared device windows, barriers, the clock and the log.
 
 use alloc::vec::Vec;
 
 use mos_core::hal::{Barrier, DevIo, Hal, PhysMem, Width};
+use mos_core::irq::{Lines, Raised};
 
 use crate::arch;
 
@@ -84,6 +85,26 @@ impl Hal for Machine {
 
     fn console_read(&mut self) -> Option<u8> {
         arch::console_get()
+    }
+
+    fn console_rx_irq(&mut self, on: bool) {
+        arch::console_rx_irq(on);
+    }
+
+    fn irq_lines(&self) -> Lines {
+        arch::irq_lines()
+    }
+
+    fn irq_claim(&mut self) -> Option<Raised> {
+        arch::irq_claim()
+    }
+
+    fn irq_end(&mut self, line: u32) {
+        arch::irq_end(line);
+    }
+
+    fn irq_set_enabled(&mut self, line: u32, on: bool) {
+        arch::irq_set_enabled(line, on);
     }
 
     fn now_ns(&self) -> u64 {

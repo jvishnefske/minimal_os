@@ -129,12 +129,20 @@ back_to_kernel:
     ret
 
 /* A trap while in the kernel. Interrupts are only enabled in the idle loop
- * (`sti; hlt`): note that one arrived and return; the idle loop
- * acknowledges it. Anything else is a kernel bug. */
+ * (`sti; hlt`): record which 8259 line it was (vectors 32 to 47, one bit
+ * each in IRQ_PENDING) and return; the idle loop's caller dispatches and
+ * ends it. Anything else is a kernel bug: an exception, or a vector no
+ * device of this machine can raise. */
 kernel_trap:
     cmpq $32, (%rsp)
     jb 1f
-    movb $1, IRQ_PENDING(%rip)
+    cmpq $48, (%rsp)
+    jae 1f
+    pushq %rcx
+    movq 8(%rsp), %rcx
+    subl $32, %ecx
+    btsl %ecx, IRQ_PENDING(%rip)
+    popq %rcx
     addq $16, %rsp
     iretq
 1:  movq (%rsp), %rdi

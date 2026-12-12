@@ -47,7 +47,11 @@ impl<H: Hal> Kernel<H> {
                 buf
             }
             FileKind::Dev(Dev::Console) => match self.tty.read(max) {
-                Some(d) => d,
+                Some(d) => {
+                    // the read made room: let input held in the ring through
+                    self.feed_tty();
+                    d
+                }
                 None => return wait(self),
             },
             FileKind::PipeR(p) => {

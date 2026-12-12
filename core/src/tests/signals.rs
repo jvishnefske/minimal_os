@@ -297,8 +297,7 @@ fn ctrl_c_on_the_console_signals_the_foreground_group<F: TestFrame>() {
     assert_eq!(sim.sys(c, Sys::Ioctl, &[0, abi::TIOCSPGRP, pg]), 0);
     let buf = sim.alloc(c, 8);
     assert_eq!(sim.try_sys(c, Sys::Read, &[0, buf, 8]), None);
-    sim.k.hal.input.push_back(3);
-    sim.pump();
+    sim.type_keys(&[3]);
     assert_eq!(sim.wait4(1, -1, 0), Some((c as i64, abi::SIGINT as u32)));
     assert!(sim.console().contains("^C"));
 }

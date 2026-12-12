@@ -21,6 +21,7 @@ mod block;
 mod devmodel;
 pub(crate) mod fakedev;
 mod files;
+mod irqs;
 mod net;
 mod procs;
 mod signals;
@@ -223,6 +224,15 @@ impl<F: TestFrame> Sim<F> {
             t.frame.set_irq();
             self.k.handle_trap(tid);
         }
+        self.pump();
+    }
+
+    /// Bytes arrive at the console UART and the machine loop, idle, gets
+    /// the interrupt (if the UART raised one).
+    pub fn type_keys(&mut self, bytes: &[u8]) {
+        self.pump();
+        self.k.hal.receive(bytes);
+        self.k.service_irqs(false);
         self.pump();
     }
 

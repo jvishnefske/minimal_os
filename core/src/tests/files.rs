@@ -430,10 +430,9 @@ fn the_console_is_a_terminal<F: TestFrame>() {
     // a canonical read waits for a whole line, which is echoed
     let buf = sim.alloc(1, 64);
     assert_eq!(sim.try_sys(1, Sys::Read, &[0, buf, 64]), None);
-    sim.k.hal.input.extend(b"ab");
-    sim.pump();
+    sim.type_keys(b"ab");
     assert!(sim.blocked(1));
-    sim.k.hal.input.extend(b"c\x7fd\n");
+    sim.type_keys(b"c\x7fd\n");
     assert_eq!(sim.woke(1), 4);
     assert_eq!(sim.get(1, buf, 4), b"abd\n");
     assert!(sim.console().contains("abc\x08 \x08d\r\n"), "{:?}", sim.console());
@@ -446,7 +445,7 @@ fn the_console_is_a_terminal<F: TestFrame>() {
     raw[12..16].copy_from_slice(&(lflag & !0o12).to_le_bytes());
     let new = sim.put(1, &raw);
     assert_eq!(sim.sys(1, Sys::Ioctl, &[0, abi::TCSETS, new]), 0);
-    sim.k.hal.input.extend(b"x");
+    sim.type_keys(b"x");
     assert_eq!(sim.read(1, 0, 8).unwrap(), b"x");
     // window size, foreground process group, and things that are not terminals
     let ws = sim.alloc(1, 8);

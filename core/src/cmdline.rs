@@ -25,6 +25,11 @@ pub struct Cmdline {
     pub trace: bool,
     /// `mos.blktest=1`: exercise every block device at boot.
     pub blk_test: bool,
+    /// `mos.console_irq=off`: leave the console receive interrupt disabled.
+    /// Console input is then never delivered (there is no polling
+    /// fallback); the QEMU tests use it as the negative control that shows
+    /// input is interrupt driven.
+    pub no_console_irq: bool,
 }
 
 /// Split on spaces outside double quotes; the quotes are removed.
@@ -74,6 +79,7 @@ impl Cmdline {
                     "exit=semihosting" => c.semihosting_exit = true,
                     "trace=1" => c.trace = true,
                     "blktest=1" => c.blk_test = true,
+                    "console_irq=off" => c.no_console_irq = true,
                     _ => {}
                 }
             } else if w.split_once('=').is_some_and(|(k, _)| !k.is_empty() && !k.contains('.')) {
@@ -102,8 +108,9 @@ mod tests {
     fn quotes_group_and_may_be_empty() {
         assert_eq!(words("a \"b c\" d=\"e f\"  \"\""), ["a", "b c", "d=e f", ""]);
         let c = Cmdline::parse("mos.exit=semihosting \"RUST_STD_TEST=a b\" mos.unknown=1 virtio.x=1");
-        assert!(c.semihosting_exit);
+        assert!(c.semihosting_exit && !c.no_console_irq);
         assert_eq!(c.env, ["RUST_STD_TEST=a b"]);
+        assert!(Cmdline::parse("mos.console_irq=off init=/bin/x").no_console_irq);
         assert_eq!(Cmdline::parse(""), Cmdline::default());
     }
 }

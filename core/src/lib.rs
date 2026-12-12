@@ -6,9 +6,9 @@
 //! cpio unpacker, pipes, the tty line discipline, tasks, signals, futexes, the
 //! scheduler and the Linux syscall layer for x86_64 and aarch64.
 //!
-//! The kernel binary supplies a [`hal::Hal`] (console, clock, physical memory
-//! access) and a loop that alternates between [`kernel::Kernel::schedule`] and
-//! "enter user mode until the next trap".
+//! The kernel binary supplies a [`hal::Hal`] (console, clock, interrupt
+//! controller, physical memory access) and a loop that alternates between
+//! [`kernel::Kernel::schedule`] and "enter user mode until the next trap".
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -29,6 +29,7 @@ pub mod fdt;
 pub mod fs;
 pub mod hal;
 pub mod ioctl;
+pub mod irq;
 pub mod kernel;
 pub mod mm;
 pub mod nr;

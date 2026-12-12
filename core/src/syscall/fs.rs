@@ -110,6 +110,7 @@ impl<H: Hal> Kernel<H> {
                 let ns = self.hal.now_ns();
                 format!("{}.{:02} {}.{:02}\n", ns / 1_000_000_000, ns / 10_000_000 % 100, ns / 1_000_000_000, ns / 10_000_000 % 100)
             }
+            ProcNode::Interrupts => self.irqs.report(&self.console_rx),
             ProcNode::Exe | ProcNode::FdDir => return Err(Errno::EINVAL),
         };
         Ok(text.into_bytes())

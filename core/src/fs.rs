@@ -78,6 +78,8 @@ pub enum ProcNode {
     Meminfo,
     /// `/proc/uptime`
     Uptime,
+    /// `/proc/interrupts`
+    Interrupts,
 }
 
 /// What an inode is.
@@ -740,6 +742,7 @@ impl Tmpfs {
         let proc = self.resolve(&Ctx::kernel(), ROOT, b"/proc", true)?;
         self.mknod(proc, b"meminfo", 0o444, Kind::Proc(ProcNode::Meminfo))?;
         self.mknod(proc, b"uptime", 0o444, Kind::Proc(ProcNode::Uptime))?;
+        self.mknod(proc, b"interrupts", 0o444, Kind::Proc(ProcNode::Interrupts))?;
         self.symlink(proc, b"mounts", b"self/mounts")?;
         Ok(())
     }
