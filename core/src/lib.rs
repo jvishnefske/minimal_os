@@ -18,13 +18,16 @@ extern crate alloc;
 
 pub mod abi;
 pub mod arch;
+pub mod bits;
 pub mod cmdline;
 pub mod cpio;
+pub mod dev;
 pub mod elf;
 pub mod errno;
 pub mod fdt;
 pub mod fs;
 pub mod hal;
+pub mod ioctl;
 pub mod kernel;
 pub mod mm;
 pub mod nr;
