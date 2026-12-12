@@ -184,9 +184,7 @@ impl<H: Hal> Kernel<H> {
             Sys::Sync => Ok(0),
             // only a signal ends this call (with EINTR)
             Sys::Pause => self.block(None),
-            // there is no mount table: nothing is ever a mount point that
-            // could be detached (what Linux answers for such a path)
-            Sys::Umount2 => self.ustr(tid, a[0]).map_err(SysErr::from).and(Err(Errno::EINVAL.into())),
+            Sys::Umount2 => self.sys_umount2(tid, a[0], a[1]),
             // Advice only; ignoring it is allowed.
             Sys::Fadvise64 => self.ofd_of(tid, fd).map(|_| 0).map_err(Into::into),
             Sys::Statfs => self.sys_statfs(tid, Some(a[0]), fd, a[1]),
@@ -199,7 +197,7 @@ impl<H: Hal> Kernel<H> {
             Sys::Sendfile => self.sys_sendfile(tid, fd, a[1] as i32, a[2], a[3]),
             Sys::CopyFileRange => self.sys_copy_file_range(tid, (fd, a[1]), (a[2] as i32, a[3]), a[4], a[5]),
             Sys::Splice => self.sys_splice(tid, fd, a[1], a[2] as i32, a[3], a[4]),
-            Sys::Mount => self.sys_mount(tid, a[1], a[2], a[3]),
+            Sys::Mount => self.sys_mount(tid, a[0], a[1], a[2], a[3]),
             // ---- readiness ----
             Sys::Ppoll => self.sys_ppoll(tid, a[0], a[1], a[2], a[3], false),
             Sys::Poll => self.sys_ppoll(tid, a[0], a[1], a[2], 0, true),
@@ -279,6 +277,14 @@ impl<H: Hal> Kernel<H> {
                 self.yield_now = true;
                 Ok(0)
             }
+            // Every thread is scheduled round-robin with equal time slices:
+            // SCHED_OTHER (0), the only policy there is.
+            Sys::SchedGetscheduler => {
+                if a[0] != 0 && !self.threads.contains_key(&(a[0] as Pid)) {
+                    return Err(Errno::ESRCH.into());
+                }
+                Ok(0)
+            }
             Sys::SchedGetaffinity => self.sys_sched_getaffinity(tid, a[1], a[2]),
             Sys::SchedSetaffinity => self.sys_sched_setaffinity(tid, a[1], a[2]),
             Sys::Prctl => self.sys_prctl(tid, a[0], a[1], a[2]),
@@ -304,6 +310,7 @@ impl<H: Hal> Kernel<H> {
             Sys::Sigaltstack => self.sys_sigaltstack(tid, a[0], a[1]),
             // ---- time ----
             Sys::ClockGettime => self.sys_clock_gettime(tid, a[0], a[1]),
+            Sys::ClockSettime => self.sys_clock_settime(tid, a[0], a[1]),
             Sys::ClockGetres => self.sys_clock_getres(tid, a[0], a[1]),
             Sys::ClockNanosleep => self.sys_nanosleep(tid, a[0], a[1], a[2]),
             Sys::Nanosleep => self.sys_nanosleep(tid, crate::abi::CLOCK_MONOTONIC, 0, a[0]),

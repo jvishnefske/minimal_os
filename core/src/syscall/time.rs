@@ -25,6 +25,19 @@ impl<H: Hal> Kernel<H> {
         Ok(0)
     }
 
+    /// `clock_settime`: only the wall clock can be set. The machine's clock
+    /// is left alone; the kernel remembers how far the wall clock is from it.
+    pub(crate) fn sys_clock_settime(&mut self, tid: Pid, id: u64, new: u64) -> SysResult {
+        if id != abi::CLOCK_REALTIME {
+            return Err(Errno::EINVAL.into());
+        }
+        let b = self.uread(tid, new, 16)?;
+        let ns = Timespec::from_bytes(b.as_slice().try_into().unwrap_or(&[0; 16])).to_ns().ok_or(Errno::EINVAL)?;
+        let machine = self.hal.boot_epoch_ns() + self.hal.now_ns();
+        self.wall_offset = i64::try_from(ns as i128 - machine as i128).map_err(|_| Errno::EINVAL)?;
+        Ok(0)
+    }
+
     pub(crate) fn sys_clock_getres(&mut self, tid: Pid, id: u64, out: u64) -> SysResult {
         self.clock(id)?;
         if out != 0 {
