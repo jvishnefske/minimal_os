@@ -366,6 +366,16 @@ fn futexes_wait_wake_and_time_out<F: TestFrame>() {
     assert_eq!(sim.try_sys(a, Sys::Futex, &[word, abi::FUTEX_WAIT_BITSET, 5, ts, 0, u32::MAX as u64]), None);
     sim.advance(1_500_000);
     assert_eq!(sim.woke(a), err(Errno::ETIMEDOUT));
+    // a deadline beyond what nanoseconds hold (std's Condvar::wait_timeout
+    // with Duration::from_millis(u64::MAX)) waits, as without one: it is
+    // not EINVAL, which std's futex wait takes for a wake-up
+    let far = sim.put(1, &[(i64::MAX as u64).to_le_bytes(), 999_999_999u64.to_le_bytes()].concat());
+    assert_eq!(sim.try_sys(a, Sys::Futex, &[word, abi::FUTEX_WAIT_BITSET | private, 5, far, 0, u32::MAX as u64]), None);
+    assert_eq!(sim.try_sys(b, Sys::Futex, &[word, abi::FUTEX_WAIT | private, 5, far]), None);
+    sim.advance(10_000_000_000);
+    assert!(sim.blocked(a) && sim.blocked(b));
+    assert_eq!(sim.sys(1, Sys::Futex, &[word, abi::FUTEX_WAKE | private, 2]), 2);
+    assert_eq!((sim.woke(a), sim.woke(b)), (0, 0));
     assert_eq!(sim.sys(1, Sys::Futex, &[0x10, abi::FUTEX_WAIT, 0, 0]), err(Errno::EFAULT));
     assert_eq!(sim.sys(1, Sys::Futex, &[word, 77, 0, 0]), err(Errno::ENOSYS));
     // a waiter in another process on the same address is not woken
@@ -408,6 +418,12 @@ fn clocks_and_sleeping<F: TestFrame>() {
     let bad = sim.put(1, &[0u64.to_le_bytes(), 2_000_000_000u64.to_le_bytes()].concat());
     assert_eq!(sim.sys(1, Sys::ClockNanosleep, &[abi::CLOCK_MONOTONIC, 0, bad, 0]), err(Errno::EINVAL));
     assert_eq!(sim.sys(1, Sys::ClockNanosleep, &[abi::CLOCK_MONOTONIC, 0, 0x10, 0]), err(Errno::EFAULT));
+    // a valid but enormous sleep is a sleep, not EINVAL
+    let forever = sim.put(1, &[(i64::MAX as u64).to_le_bytes(), 0u64.to_le_bytes()].concat());
+    let t = sim.thread(1, 0);
+    assert_eq!(sim.try_sys(t, Sys::ClockNanosleep, &[abi::CLOCK_MONOTONIC, 0, forever, 0]), None);
+    sim.advance(10_000_000_000);
+    assert!(sim.blocked(t));
     if F::ARCH == Arch::X86_64 {
         assert_eq!(sim.sys(1, Sys::Time, &[0]) as u64, now(&mut sim, abi::CLOCK_REALTIME) / 1_000_000_000);
         assert_eq!(sim.try_sys(1, Sys::Nanosleep, &[req, 0]), None);

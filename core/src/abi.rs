@@ -253,12 +253,15 @@ impl Timespec {
     pub fn from_ns(ns: u64) -> Self {
         Timespec { sec: (ns / 1_000_000_000) as i64, nsec: (ns % 1_000_000_000) as i64 }
     }
-    /// To nanoseconds; `None` for a negative or malformed value.
+    /// To nanoseconds; `None` for a negative or malformed value (`EINVAL`
+    /// to the caller). A valid value beyond `u64::MAX` nanoseconds (some
+    /// 584 years) saturates, as Linux takes any valid `timespec` as a
+    /// timeout: std passes `Duration::MAX`-sized ones to mean "forever".
     pub fn to_ns(self) -> Option<u64> {
         if self.sec < 0 || !(0..1_000_000_000).contains(&self.nsec) {
             return None;
         }
-        (self.sec as u64).checked_mul(1_000_000_000)?.checked_add(self.nsec as u64)
+        Some((self.sec as u64).saturating_mul(1_000_000_000).saturating_add(self.nsec as u64))
     }
     /// The 16-byte `struct __kernel_timespec`.
     pub fn to_bytes(self) -> [u8; 16] {
@@ -507,7 +510,9 @@ mod tests {
         assert_eq!(Timespec::from_bytes(&t.to_bytes()), t);
         assert_eq!(Timespec { sec: -1, nsec: 0 }.to_ns(), None);
         assert_eq!(Timespec { sec: 0, nsec: 1_000_000_000 }.to_ns(), None);
-        assert_eq!(Timespec { sec: i64::MAX, nsec: 0 }.to_ns(), None);
+        assert_eq!(Timespec { sec: i64::MAX, nsec: 0 }.to_ns(), Some(u64::MAX));
+        assert_eq!(Timespec { sec: 18_446_744_073, nsec: 709_551_615 }.to_ns(), Some(u64::MAX));
+        assert_eq!(Timespec { sec: 18_446_744_074, nsec: 0 }.to_ns(), Some(u64::MAX));
     }
 
     #[test]
