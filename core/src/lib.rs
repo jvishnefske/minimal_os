@@ -19,6 +19,7 @@ extern crate alloc;
 pub mod abi;
 pub mod arch;
 pub mod bits;
+pub mod block;
 pub mod cmdline;
 pub mod cpio;
 pub mod dev;
