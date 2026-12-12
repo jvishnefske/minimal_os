@@ -488,7 +488,7 @@ fn bad_chains_change_nothing() {
 }
 
 #[test]
-fn barrier_order_on_submit_and_poll() {
+fn barrier_order_on_submit_and_reap() {
     let (mut w, _) = World::direct(SimVirtio::new(2, V1, 8), 0);
     let (desc, avail, used) = {
         let s = w.sim.borrow();

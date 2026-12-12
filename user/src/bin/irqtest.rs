@@ -14,7 +14,7 @@
 #![no_std]
 #![no_main]
 
-use mos_user::{AT_FDCWD, Args, nr, println, sys, write_all};
+use mos_user::{Args, irq_count, nr, println, proc_interrupts, sys, write_all};
 
 const POLLIN: u16 = 1;
 const EPOLLIN: u32 = 1;
@@ -54,47 +54,20 @@ fn fail(reason: &str) -> bool {
     false
 }
 
-/// The count and the name of a `/proc/interrupts` line (`LABEL: COUNT  NAME`).
-fn parse_line(line: &[u8]) -> Option<(u64, &[u8])> {
-    let colon = line.iter().position(|&b| b == b':')?;
-    let rest = line[colon + 1..].trim_ascii_start();
-    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
-    if digits == 0 {
-        return None;
-    }
-    let count = rest[..digits].iter().fold(0u64, |n, &b| n * 10 + (b - b'0') as u64);
-    Some((count, rest[digits..].trim_ascii()))
-}
-
 /// Print `/proc/interrupts` under the heading `irqtest: LABEL` and return
 /// the timer and uart counts.
 fn interrupts(label: &str) -> Option<Counts> {
     println!("irqtest: {label}");
-    let fd = sys(nr::OPENAT, &[AT_FDCWD, c"/proc/interrupts".as_ptr() as usize, 0, 0]);
-    if fd < 0 {
-        println!("irqtest: cannot open /proc/interrupts: errno {}", -fd);
-        return None;
-    }
     let mut buf = [0u8; 2048];
-    let mut len = 0;
-    while len < buf.len() {
-        let n = sys(nr::READ, &[fd as usize, buf[len..].as_mut_ptr() as usize, buf.len() - len]);
-        if n <= 0 {
-            break;
+    let text = match proc_interrupts(&mut buf) {
+        Ok(text) => text,
+        Err(errno) => {
+            println!("irqtest: cannot open /proc/interrupts: errno {errno}");
+            return None;
         }
-        len += n as usize;
-    }
-    sys(nr::CLOSE, &[fd as usize]);
-    write_all(1, &buf[..len]);
-    let (mut timer, mut uart) = (None, None);
-    for (count, name) in buf[..len].split(|&b| b == b'\n').filter_map(parse_line) {
-        match name {
-            b"timer" => timer = Some(count),
-            b"uart" => uart = Some(count),
-            _ => {}
-        }
-    }
-    Some(Counts { timer: timer?, uart: uart? })
+    };
+    write_all(1, text);
+    Some(Counts { timer: irq_count(text, b"timer")?, uart: irq_count(text, b"uart")? })
 }
 
 /// One line from the console, without its newline.
