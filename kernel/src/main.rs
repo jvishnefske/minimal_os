@@ -1,9 +1,9 @@
 //! The minimal_os kernel binary.
 //!
 //! Everything portable lives in `mos-core`; this crate is the machine layer:
-//! boot code, trap entry and exit, the console, clocks and the physical
-//! memory window, for x86_64 (`arch/x86_64`) and aarch64 (`arch/aarch64`).
-//! All `unsafe` in the kernel is here.
+//! boot code, trap entry and exit, the console, the interrupt controller,
+//! clocks and the physical memory window, for x86_64 (`arch/x86_64`) and
+//! aarch64 (`arch/aarch64`). All `unsafe` in the kernel is here.
 
 #![no_std]
 #![no_main]
@@ -128,12 +128,19 @@ pub fn kmain(info: &BootInfo) -> ! {
                 // SAFETY: the frame belongs to a thread set up by mos-core
                 // (sanitized registers) and its address space is active.
                 unsafe { arch::enter_user(frame) };
-                if frame.trap() == Trap::Irq {
-                    arch::ack_irq();
+                // an interrupt ended the stay in user mode: dispatch it (and
+                // whatever else is pending) before looking at the thread
+                let irq = frame.trap() == Trap::Irq;
+                if irq {
+                    arch::irq_from_user(frame);
+                    k.service_irqs(true);
                 }
                 k.handle_trap(tid);
             }
-            Next::Idle => arch::idle(),
+            Next::Idle => {
+                arch::idle();
+                k.service_irqs(false);
+            }
             Next::Shutdown(code) => {
                 klog!("power off: exit status {code}");
                 arch::shutdown(code, semihosting);

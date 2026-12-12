@@ -1,0 +1,217 @@
+//! Interrupt dispatch and the console receive path, on the fake machine.
+
+use super::*;
+use crate::hal::Hal;
+use crate::irq::{self, Raised, Source};
+use crate::testutil::FAKE_LINES;
+
+fn pollfd(fd: u32, events: u16) -> Vec<u8> {
+    [fd.to_le_bytes().to_vec(), events.to_le_bytes().to_vec(), vec![0, 0]].concat()
+}
+
+/// IRQ-3: nothing but the console interrupt moves bytes out of the UART. A
+/// reader stays blocked through any number of scheduler passes and timer
+/// ticks while bytes sit in the UART, and wakes when the interrupt comes.
+fn a_blocked_console_read_wakes_on_the_interrupt_not_on_a_tick<F: TestFrame>() {
+    let mut sim = Sim::<F>::boot();
+    assert!(sim.k.hal.console_irq && sim.k.hal.enabled.contains(&FAKE_LINES.console), "boot enables the receive interrupt");
+    let buf = sim.alloc(1, 64);
+    assert_eq!(sim.try_sys(1, Sys::Read, &[0, buf, 64]), None);
+    // bytes arrive but the interrupt is not delivered yet
+    sim.k.hal.input.extend(b"hi\n");
+    for _ in 0..50 {
+        sim.k.hal.pending.push_back(Raised::Line(FAKE_LINES.timer));
+        sim.k.service_irqs(false);
+        sim.advance(1_000_000);
+    }
+    assert!(sim.blocked(1), "timer ticks and scheduler passes do not poll the UART");
+    assert_eq!(sim.k.hal.input.len(), 3, "the bytes are still in the UART");
+    assert_eq!((sim.k.irqs.count(Source::Timer), sim.k.irqs.count(Source::Console)), (50, 0));
+    // the UART's interrupt
+    sim.k.hal.pending.push_back(Raised::Line(FAKE_LINES.console));
+    sim.k.service_irqs(false);
+    assert_eq!(sim.woke(1), 3);
+    assert_eq!(sim.get(1, buf, 3), b"hi\n");
+    assert!(sim.k.hal.input.is_empty(), "the handler emptied the UART");
+    assert_eq!(sim.k.irqs.count(Source::Console), 1);
+    assert_eq!(sim.k.hal.ended.iter().filter(|&&l| l == FAKE_LINES.console).count(), 1, "ended once");
+    assert_eq!((sim.k.console_rx.received, sim.k.console_rx.dropped), (3, 0));
+    assert!(sim.console().ends_with("hi\r\n"), "echo: {:?}", sim.console());
+}
+
+/// IRQ-3: `ppoll` and `epoll_pwait` on the console wake the same way.
+fn poll_and_epoll_on_the_console_wake_on_the_interrupt<F: TestFrame>() {
+    let mut sim = Sim::<F>::boot();
+    let set = sim.put(1, &pollfd(0, abi::POLLIN));
+    assert_eq!(sim.try_sys(1, Sys::Ppoll, &[set, 1, 0, 0, 8]), None);
+    sim.k.hal.input.extend(b"a\n");
+    sim.advance(5_000_000);
+    assert!(sim.blocked(1), "no interrupt, no input");
+    sim.k.hal.pending.push_back(Raised::Line(FAKE_LINES.console));
+    sim.k.service_irqs(false);
+    assert_eq!(sim.woke(1), 1);
+    assert_eq!(u16::from_le_bytes(sim.get(1, set + 6, 2).try_into().unwrap()), abi::POLLIN);
+    assert_eq!(sim.read(1, 0, 8).unwrap(), b"a\n");
+
+    let ep = sim.sys(1, Sys::EpollCreate1, &[0]) as u64;
+    let mut event = vec![0u8; 16];
+    event[..4].copy_from_slice(&1u32.to_le_bytes());
+    let ev = sim.put(1, &event);
+    assert_eq!(sim.sys(1, Sys::EpollCtl, &[ep, abi::EPOLL_CTL_ADD, 0, ev]), 0);
+    let out = sim.alloc(1, 64);
+    assert_eq!(sim.try_sys(1, Sys::EpollPwait, &[ep, out, 4, u64::MAX, 0]), None);
+    sim.type_keys(b"b");
+    assert!(sim.blocked(1), "canonical mode: not readable before the line ends");
+    sim.type_keys(b"\n");
+    assert_eq!(sim.woke(1), 1);
+    assert_eq!(sim.read(1, 0, 8).unwrap(), b"b\n");
+    assert_eq!(sim.k.irqs.count(Source::Console), 3);
+}
+
+/// IRQ-1: lines are dispatched by number; a spurious interrupt is counted
+/// and not ended; an unknown line is ended, masked, counted and logged once.
+fn interrupts_are_dispatched_by_line<F: TestFrame>() {
+    let mut sim = Sim::<F>::boot();
+    let (timer, console) = (FAKE_LINES.timer, FAKE_LINES.console);
+    sim.k.hal.irq_set_enabled(77, true);
+    sim.k.hal.input.extend(b"x\n");
+    sim.k.hal.pending.extend([Raised::Line(timer), Raised::Spurious, Raised::Line(77), Raised::Line(console), Raised::Line(77), Raised::Line(timer)]);
+    sim.k.service_irqs(true);
+    assert!(sim.k.hal.pending.is_empty());
+    assert_eq!(sim.k.hal.ended, [timer, 77, console, 77, timer], "every claimed line is ended, in order; the spurious one is not");
+    let t = &sim.k.irqs;
+    assert_eq!((t.count(Source::Timer), t.count(Source::Console), t.spurious, t.unknown), (2, 1, 1, 2));
+    assert!(!sim.k.hal.enabled.contains(&77), "the unknown line is masked");
+    assert!(sim.k.hal.enabled.contains(&timer) && sim.k.hal.enabled.contains(&console));
+    assert_eq!(sim.console().matches("[mos] irq 77: no handler, line masked").count(), 1, "logged once: {:?}", sim.console());
+    assert_eq!(sim.read(1, 0, 8).unwrap(), b"x\n");
+    // an interrupt exception with nothing to claim is spurious (GIC 1023);
+    // an idle wait that ends with nothing pending is not
+    sim.k.service_irqs(true);
+    assert_eq!(sim.k.irqs.spurious, 2);
+    sim.k.service_irqs(false);
+    assert_eq!(sim.k.irqs.spurious, 2);
+    assert_eq!(sim.k.hal.ended.len(), 5);
+}
+
+/// IRQ-1: one call handles a bounded number of interrupts; the rest stay
+/// pending at the controller for the next call.
+fn one_service_call_is_bounded<F: TestFrame>() {
+    let mut sim = Sim::<F>::boot();
+    let n = irq::MAX_PER_SERVICE + 5;
+    sim.k.hal.pending.extend(core::iter::repeat_n(Raised::Line(FAKE_LINES.timer), n));
+    sim.k.service_irqs(true);
+    assert_eq!(sim.k.hal.pending.len(), 5);
+    assert_eq!(sim.k.irqs.count(Source::Timer), irq::MAX_PER_SERVICE as u64);
+    sim.k.service_irqs(true);
+    assert_eq!((sim.k.hal.pending.len(), sim.k.irqs.count(Source::Timer)), (0, n as u64));
+    assert_eq!(sim.k.irqs.spurious, 0);
+}
+
+/// IRQ-2: when nobody reads, the terminal fills, then the ring; after that
+/// bytes are dropped and counted, and the UART is still emptied every time.
+/// Reading makes room and the ring's contents follow in order.
+fn console_overflow_drops_and_counts<F: TestFrame>() {
+    let mut sim = Sim::<F>::boot();
+    // raw mode without echo, so every byte is input and nothing else happens
+    let tio = sim.alloc(1, 64);
+    assert_eq!(sim.sys(1, Sys::Ioctl, &[0, abi::TCGETS, tio]), 0);
+    let mut raw = sim.get(1, tio, 36);
+    let lflag = u32::from_le_bytes(raw[12..16].try_into().unwrap());
+    raw[12..16].copy_from_slice(&(lflag & !0o13).to_le_bytes());
+    // no input translation either (ICRNL)
+    raw[..4].copy_from_slice(&0u32.to_le_bytes());
+    let new = sim.put(1, &raw);
+    assert_eq!(sim.sys(1, Sys::Ioctl, &[0, abi::TCSETS, new]), 0);
+    const TTY: usize = 65536;
+    let stream = |i: usize| (i % 251) as u8;
+    let total = TTY + irq::RING_SIZE + 100;
+    let all: Vec<u8> = (0..total).map(stream).collect();
+    for chunk in all.chunks(4096) {
+        sim.type_keys(chunk);
+        assert!(sim.k.hal.input.is_empty(), "the UART is emptied whatever happens to the bytes");
+    }
+    assert_eq!((sim.k.console_rx.len(), sim.k.tty.pending()), (irq::RING_SIZE, TTY));
+    assert_eq!((sim.k.console_rx.received, sim.k.console_rx.dropped), (total as u64, 100));
+    let report = String::from_utf8(sim.slurp(1, "/proc/interrupts")).unwrap();
+    assert!(report.contains(&format!("RXB: {total:>10}  uart bytes received\nRXD: {:>10}  uart bytes dropped\n", 100)), "{report}");
+    // everything that was not dropped comes out, in order
+    let mut got = Vec::new();
+    let page = sim.alloc(1, 4096);
+    while got.len() < TTY + irq::RING_SIZE {
+        let n = sim.sys(1, Sys::Read, &[0, page, 4096]);
+        assert!(n > 0);
+        got.extend(sim.get(1, page, n as usize));
+    }
+    assert!(got.iter().enumerate().all(|(i, &b)| b == stream(i)));
+    assert_eq!(got.len(), TTY + irq::RING_SIZE);
+    assert!(sim.k.console_rx.is_empty());
+    let buf = sim.alloc(1, 8);
+    assert_eq!(sim.try_sys(1, Sys::Read, &[0, buf, 8]), None, "nothing left");
+}
+
+/// IRQ-4: `/proc/interrupts` shows a count per line.
+fn proc_interrupts_reports_the_counters<F: TestFrame>() {
+    let mut sim = Sim::<F>::boot();
+    sim.type_keys(b"one\n");
+    sim.type_keys(b"two\n");
+    sim.k.hal.pending.extend([Raised::Line(FAKE_LINES.timer), Raised::Line(9), Raised::Spurious]);
+    sim.k.service_irqs(true);
+    let text = String::from_utf8(sim.slurp(1, "/proc/interrupts")).unwrap();
+    let want = format!(
+        "           CPU0\n{:>3}: {:>10}  timer\n{:>3}: {:>10}  uart\nSPU: {:>10}  spurious\nUNK: {:>10}  unknown\nRXB: {:>10}  uart bytes received\nRXD: {:>10}  uart bytes dropped\n",
+        FAKE_LINES.timer, 1, FAKE_LINES.console, 2, 1, 1, 8, 0
+    );
+    assert_eq!(text, want);
+}
+
+/// The negative control of the QEMU test: with `mos.console_irq=off` the
+/// UART never interrupts, and since nothing polls it, input never arrives.
+fn without_the_console_interrupt_there_is_no_input<F: TestFrame>() {
+    let mut sim = Sim::<F>::boot_with("init=/bin/init mos.console_irq=off");
+    assert!(!sim.k.hal.console_irq && !sim.k.hal.enabled.contains(&FAKE_LINES.console));
+    assert!(sim.console().contains("[mos] console: receive interrupt left disabled"), "{:?}", sim.console());
+    let buf = sim.alloc(1, 64);
+    assert_eq!(sim.try_sys(1, Sys::Read, &[0, buf, 64]), None);
+    sim.type_keys(b"never\n");
+    for _ in 0..20 {
+        sim.k.hal.pending.push_back(Raised::Line(FAKE_LINES.timer));
+        sim.k.service_irqs(false);
+        sim.advance(1_000_000);
+    }
+    assert!(sim.blocked(1));
+    assert_eq!((sim.k.irqs.count(Source::Console), sim.k.irqs.count(Source::Timer), sim.k.hal.input.len()), (0, 20, 6));
+}
+
+/// Preemption still follows the clock, whichever line interrupted.
+fn any_interrupt_from_user_mode_can_end_a_time_slice<F: TestFrame>() {
+    let mut sim = Sim::<F>::boot();
+    let c = sim.fork(1);
+    sim.pump();
+    // both are in user mode; run the machine loop by hand for thread 1
+    let order = |sim: &Sim<F>| sim.k.runq.iter().copied().collect::<Vec<_>>();
+    sim.k.hal.pending.push_back(Raised::Line(FAKE_LINES.console));
+    sim.k.service_irqs(true);
+    sim.k.threads.get_mut(&1).unwrap().frame.set_irq();
+    sim.k.handle_trap(1);
+    assert_eq!(order(&sim).first(), Some(&1), "slice not used up: it continues first");
+    sim.pump();
+    sim.k.hal.now += 20_000_000;
+    sim.k.hal.pending.push_back(Raised::Line(FAKE_LINES.timer));
+    sim.k.service_irqs(true);
+    sim.k.threads.get_mut(&1).unwrap().frame.set_irq();
+    sim.k.handle_trap(1);
+    assert_eq!(order(&sim).last(), Some(&1), "slice over: it goes to the back");
+    assert!(sim.k.threads.contains_key(&c));
+}
+
+both_arches!(
+    a_blocked_console_read_wakes_on_the_interrupt_not_on_a_tick,
+    poll_and_epoll_on_the_console_wake_on_the_interrupt,
+    interrupts_are_dispatched_by_line,
+    one_service_call_is_bounded,
+    console_overflow_drops_and_counts,
+    proc_interrupts_reports_the_counters,
+    without_the_console_interrupt_there_is_no_input,
+    any_interrupt_from_user_mode_can_end_a_time_slice,
+);

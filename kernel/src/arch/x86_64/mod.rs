@@ -4,10 +4,19 @@
 //! Boot path: QEMU's `-kernel` loads the ELF and, finding the PVH note,
 //! enters `pvh_start` (boot.s) in 32-bit protected mode. No GRUB, no
 //! assembler outside rustc, no disk image.
+//!
+//! Interrupts: the two 8259s deliver lines 0 to 15 as vectors 32 to 47.
+//! The kernel runs with them masked (IF clear); one is taken from user mode
+//! (its vector is in the frame) or inside `idle` (trap.s records its line
+//! in `IRQ_PENDING`). Either way it is in service at the 8259 until
+//! `irq_end`; `irq_claim` hands the recorded lines to the portable
+//! dispatcher one by one.
 
 use core::arch::{asm, global_asm};
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
+use mos_core::arch::x86;
+use mos_core::irq::{Lines, Raised, pic};
 use mos_core::pvh;
 
 use crate::{BootInfo, klog};
@@ -25,6 +34,14 @@ pub const PHYS_OFFSET: u64 = 0xffff_8000_0000_0000;
 pub const PHYS_LIMIT: u64 = 4 << 30;
 
 const COM1: u16 = 0x3f8;
+/// Command and data (mask) ports of the master and the slave 8259.
+const PIC1: u16 = 0x20;
+const PIC2: u16 = 0xa0;
+/// The vector of 8259 line 0.
+const PIC_VECTOR: u32 = 32;
+/// 8259 lines: the 8254 timer and the first serial port.
+const TIMER_LINE: u32 = 0;
+const COM1_LINE: u32 = 4;
 const TICK_HZ: u64 = 1000;
 const PIT_HZ: u64 = 1_193_182;
 
@@ -36,8 +53,11 @@ static KERNEL_RSP: AtomicU64 = AtomicU64::new(0);
 static CUR_FRAME: AtomicU64 = AtomicU64::new(0);
 #[unsafe(no_mangle)]
 static SCRATCH_RSP: AtomicU64 = AtomicU64::new(0);
+/// 8259 lines taken and not yet claimed: bit N is line N.
 #[unsafe(no_mangle)]
-static IRQ_PENDING: AtomicBool = AtomicBool::new(false);
+static IRQ_PENDING: AtomicU32 = AtomicU32::new(0);
+/// A vector taken from user mode that is not an 8259 line (0: none).
+static OTHER_VECTOR: AtomicU32 = AtomicU32::new(0);
 
 static TSC_HZ: AtomicU64 = AtomicU64::new(1);
 static TSC_BOOT: AtomicU64 = AtomicU64::new(0);
@@ -92,9 +112,15 @@ pub fn console_put(b: u8) {
     outb(COM1, b);
 }
 
-/// A byte received on the serial console, if any.
+/// A byte received on the serial console, if any. Reading the last one
+/// makes the UART drop its interrupt request.
 pub fn console_get() -> Option<u8> {
     (inb(COM1 + 5) & 1 != 0).then(|| inb(COM1))
+}
+
+/// Make the UART interrupt when it holds received data (IER bit 0), or stop.
+pub fn console_rx_irq(on: bool) {
+    outb(COM1 + 1, on as u8);
 }
 
 fn cmos(reg: u8) -> u8 {
@@ -151,20 +177,80 @@ pub fn barrier(kind: mos_core::hal::Barrier) {
     }
 }
 
-/// Acknowledge the timer interrupt at the PIC.
-pub fn ack_irq() {
-    outb(0x20, 0x20);
+/// The lines of the timer and the console UART.
+pub fn irq_lines() -> Lines {
+    Lines { timer: TIMER_LINE, console: COM1_LINE }
+}
+
+/// Record the interrupt that ended a stay in user mode, for `irq_claim`.
+pub fn irq_from_user(frame: &Frame) {
+    let vector = frame.regs[x86::VECTOR] as u32;
+    match vector.checked_sub(PIC_VECTOR) {
+        Some(line) if line < 16 => IRQ_PENDING.store(IRQ_PENDING.load(Ordering::Relaxed) | 1 << line, Ordering::Relaxed),
+        _ => OTHER_VECTOR.store(vector, Ordering::Relaxed),
+    }
+}
+
+/// The next interrupt that was taken and not handled yet. An 8259 line is
+/// reported by its line number, any other vector by the vector number
+/// (which no line has); a line 7 or 15 that is not in service is spurious.
+pub fn irq_claim() -> Option<Raised> {
+    let other = OTHER_VECTOR.swap(0, Ordering::Relaxed);
+    if other != 0 {
+        return Some(Raised::Line(other));
+    }
+    let pending = IRQ_PENDING.load(Ordering::Relaxed);
+    if pending == 0 {
+        return None;
+    }
+    let line = pending.trailing_zeros();
+    IRQ_PENDING.store(pending & !(1 << line), Ordering::Relaxed);
+    if line == 7 || line == 15 {
+        // OCW3: the next read of each command port gives the in-service register
+        outb(PIC1, 0x0b);
+        outb(PIC2, 0x0b);
+        let isr = (inb(PIC2) as u16) << 8 | inb(PIC1) as u16;
+        if pic::is_spurious(line, isr) {
+            if let Some(cmd) = pic::spurious_eoi(line) {
+                outb(PIC1, cmd);
+            }
+            return Some(Raised::Spurious);
+        }
+    }
+    Some(Raised::Line(line))
+}
+
+/// End of interrupt for a claimed line (nothing for a vector that is not
+/// an 8259 line: there is no controller to tell).
+pub fn irq_end(line: u32) {
+    let (slave, master) = pic::eoi(line);
+    if let Some(cmd) = slave {
+        outb(PIC2, cmd);
+    }
+    if let Some(cmd) = master {
+        outb(PIC1, cmd);
+    }
+}
+
+/// Unmask or mask a line at the 8259s.
+pub fn irq_set_enabled(line: u32, on: bool) {
+    let Some((slave, bit)) = pic::mask_bit(line) else { return };
+    let port = if slave { PIC2 + 1 } else { PIC1 + 1 };
+    let mask = inb(port);
+    outb(port, if on { mask & !bit } else { mask | bit });
+    if slave && on {
+        // a slave line reaches the CPU through the master's cascade line
+        outb(PIC1 + 1, inb(PIC1 + 1) & !(1 << pic::CASCADE));
+    }
 }
 
 /// Wait for the next interrupt.
 pub fn idle() {
     // SAFETY: `sti; hlt` enables interrupts only for the halt; the handler
     // (kernel_trap in trap.s) touches nothing but IRQ_PENDING and returns
-    // here, where interrupts are disabled again.
+    // here, where interrupts are disabled again. A second line may get in
+    // before the `cli`: IRQ_PENDING has a bit for each.
     unsafe { asm!("sti", "hlt", "cli", options(nomem, nostack)) };
-    if IRQ_PENDING.swap(false, Ordering::Relaxed) {
-        ack_irq();
-    }
 }
 
 /// Power off. With QEMU's `isa-debug-exit` device the process exits with
@@ -271,17 +357,32 @@ fn init_tables() {
 }
 
 fn init_devices() {
-    // 16550: 115200 8N1, no interrupts (input is polled). The FIFO control
-    // register is left alone: resetting the FIFOs would drop input that
-    // arrived before the kernel started.
+    // 16550: 115200 8N1, interrupts off for now (`console_rx_irq` turns
+    // the receive interrupt on once the kernel can handle it). The FIFO
+    // control register is left alone: resetting the FIFOs would drop input
+    // that arrived before the kernel started. MCR: DTR, RTS and OUT2, which
+    // on a PC gates the UART's interrupt output to the 8259.
     outb(COM1 + 1, 0);
     outb(COM1 + 3, 0x80);
     outb(COM1, 1);
     outb(COM1 + 1, 0);
     outb(COM1 + 3, 3);
-    outb(COM1 + 4, 3);
-    // 8259: remap IRQ 0-15 to vectors 32-47, unmask only the timer
-    for (port, v) in [(0x20, 0x11), (0xa0, 0x11), (0x21, 32), (0xa1, 40), (0x21, 4), (0xa1, 2), (0x21, 1), (0xa1, 1), (0x21, 0xfe), (0xa1, 0xff)] {
+    outb(COM1 + 4, 0x0b);
+    // 8259: remap lines 0-15 to vectors 32-47, unmask only the timer (the
+    // other lines are unmasked through `irq_set_enabled`)
+    let unmasked = !(1u8 << TIMER_LINE);
+    for (port, v) in [
+        (PIC1, 0x11),
+        (PIC2, 0x11),
+        (PIC1 + 1, PIC_VECTOR as u8),
+        (PIC2 + 1, PIC_VECTOR as u8 + 8),
+        (PIC1 + 1, 1 << pic::CASCADE),
+        (PIC2 + 1, pic::CASCADE as u8),
+        (PIC1 + 1, 1),
+        (PIC2 + 1, 1),
+        (PIC1 + 1, unmasked),
+        (PIC2 + 1, 0xff),
+    ] {
         outb(port, v);
     }
     // calibrate the TSC against PIT channel 2 over 10 ms

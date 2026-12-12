@@ -5,11 +5,17 @@
 //! Linux arm64 header), passes the device tree in x0 and puts the initrd
 //! and the command line in `/chosen`. Device addresses are those of the
 //! `virt` machine; only memory, initrd and bootargs are read from the tree.
+//!
+//! Interrupts: the kernel runs with them masked (PSTATE.I set). One ends a
+//! stay in user mode (the EL0 IRQ vector) or the `wfi` in `idle`; in both
+//! cases it is still pending at the GIC, and `irq_claim` acknowledges it
+//! there (GICC_IAR) for the portable dispatcher.
 
 use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use mos_core::fdt;
+use mos_core::irq::{Lines, Raised, gic};
 
 use crate::{BootInfo, klog};
 
@@ -39,6 +45,16 @@ const GICD: u64 = 0x0800_0000;
 const GICC: u64 = 0x0801_0000;
 /// The virtual timer's interrupt (PPI 11).
 const TIMER_INTID: u32 = 27;
+/// The PL011's interrupt: shared peripheral interrupt 1 of the `virt`
+/// machine, INTID 32 + 1. Fixed here like the UART's address: the kernel
+/// does not read device nodes from the device tree.
+const UART_INTID: u32 = 33;
+/// The priority given to both interrupts (anything below the mask of 0xff).
+const IRQ_PRIORITY: u32 = 0xa0;
+/// PL011 interrupt bits: receive, and receive timeout (bytes waiting in
+/// the FIFO below the trigger level).
+const UART_INT_RX: u32 = 1 << 4;
+const UART_INT_RT: u32 = 1 << 6;
 const TICK_HZ: u64 = 1000;
 
 static SEMIHOSTING: AtomicBool = AtomicBool::new(false);
@@ -87,9 +103,15 @@ pub fn console_put(b: u8) {
     mmio_write(UART, b as u32);
 }
 
-/// A byte received on the serial console, if any.
+/// A byte received on the serial console, if any. Reading the last one
+/// makes the UART drop both of its receive interrupts.
 pub fn console_get() -> Option<u8> {
     (mmio_read(UART + 0x18) & 0x10 == 0).then(|| mmio_read(UART) as u8)
+}
+
+/// Make the UART interrupt on received data (UARTIMSC), or stop.
+pub fn console_rx_irq(on: bool) {
+    mmio_write(UART + 0x38, if on { UART_INT_RX | UART_INT_RT } else { 0 });
 }
 
 /// Seconds since the Unix epoch, from the PL031 real-time clock.
@@ -145,23 +167,50 @@ pub fn barrier(kind: mos_core::hal::Barrier) {
     }
 }
 
-/// Acknowledge the pending interrupt at the GIC and re-arm the tick.
-pub fn ack_irq() {
-    let iar = mmio_read(GICC + 0xc);
-    if iar & 0x3ff == TIMER_INTID {
+/// The lines of the timer and the console UART.
+pub fn irq_lines() -> Lines {
+    Lines { timer: TIMER_INTID, console: UART_INTID }
+}
+
+/// Nothing to record: the interrupt that ended a stay in user mode is
+/// still pending at the GIC, where `irq_claim` finds it.
+pub fn irq_from_user(_frame: &Frame) {}
+
+/// Acknowledge the highest-priority pending interrupt at the GIC. `None`
+/// when there is none (INTID 1023), in which case nothing is to be ended.
+pub fn irq_claim() -> Option<Raised> {
+    gic::intid(mmio_read(GICC + 0xc)).map(Raised::Line)
+}
+
+/// End of interrupt for a claimed line; for the timer, after programming
+/// the next tick (which is what makes the timer drop its request).
+pub fn irq_end(line: u32) {
+    if line == TIMER_INTID {
         arm_timer();
     }
-    if iar & 0x3ff < 1020 {
-        mmio_write(GICC + 0x10, iar);
+    mmio_write(GICC + 0x10, line);
+}
+
+/// Enable or disable a line at the distributor (GICD_ISENABLER/ICENABLER).
+pub fn irq_set_enabled(line: u32, on: bool) {
+    if let Some((index, bit)) = gic::bit(line) {
+        mmio_write(GICD + if on { 0x100 } else { 0x180 } + 4 * index, bit);
+    }
+}
+
+/// Set one byte of a one-byte-per-interrupt distributor register bank.
+fn gicd_set_byte(bank: u64, line: u32, value: u32) {
+    if let Some((index, shift)) = gic::byte(line) {
+        let reg = GICD + bank + 4 * index;
+        mmio_write(reg, mmio_read(reg) & !(0xff << shift) | value << shift);
     }
 }
 
 /// Wait for the next interrupt. Interrupts stay masked in the kernel: `wfi`
-/// wakes up on a pending one, which is then acknowledged by hand.
+/// returns when one is pending, and the caller then claims it at the GIC.
 pub fn idle() {
     // SAFETY: wfi only suspends the CPU until an interrupt is pending.
     unsafe { asm!("wfi", options(nomem, nostack, preserves_flags)) };
-    ack_irq();
 }
 
 /// Power off. With semihosting (`mos.exit=semihosting`, QEMU `-semihosting`)
@@ -185,12 +234,25 @@ pub fn shutdown(code: i32, semihosting: bool) -> ! {
 }
 
 fn init_devices() {
-    // PL011: enable transmit and receive (QEMU needs no baud rate)
+    // PL011: enable transmit and receive (QEMU needs no baud rate), no
+    // interrupts yet (`console_rx_irq` turns the receive ones on). The line
+    // control register is not written: QEMU needs nothing from it, and
+    // changing its FIFO-enable bit could discard input that arrived before
+    // the kernel started.
+    mmio_write(UART + 0x38, 0);
     mmio_write(UART + 0x30, 0x301);
-    // GICv2: enable the distributor and the CPU interface, accept every
-    // priority, enable the virtual timer's interrupt
+    // GICv2: one priority for both interrupts; the UART's shared interrupt
+    // goes to this CPU and is level triggered (configuration bits 00)
+    gicd_set_byte(0x400, TIMER_INTID, IRQ_PRIORITY);
+    gicd_set_byte(0x400, UART_INTID, IRQ_PRIORITY);
+    gicd_set_byte(0x800, UART_INTID, 1);
+    let config = GICD + 0xc00 + 4 * (UART_INTID / 16) as u64;
+    mmio_write(config, mmio_read(config) & !(0b11 << (UART_INTID % 16 * 2)));
+    // enable the distributor and the CPU interface, accept every priority,
+    // enable the virtual timer's interrupt (the UART's is enabled through
+    // `irq_set_enabled` once the kernel is ready for it)
     mmio_write(GICD, 1);
-    mmio_write(GICD + 0x100, 1 << TIMER_INTID);
+    irq_set_enabled(TIMER_INTID, true);
     mmio_write(GICC + 4, 0xff);
     mmio_write(GICC, 1);
     arm_timer();

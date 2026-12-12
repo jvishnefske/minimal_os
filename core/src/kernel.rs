@@ -10,6 +10,14 @@
 //! returns [`SysErr::Block`], the thread is parked with its registers
 //! untouched, and the call is simply run again when something has changed.
 //! Futex waits and sleeps are completed by their waker instead.
+//!
+//! # Interrupts
+//!
+//! The kernel runs with interrupts masked. One ends a thread's stay in user
+//! mode ([`Trap::Irq`]) or the machine's idle wait; either way the machine
+//! loop calls [`Kernel::service_irqs`] before anything else. That is the
+//! only place device input enters the kernel: nothing polls a device from
+//! the scheduler. See [`crate::irq`].
 
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::format;
@@ -24,6 +32,7 @@ use crate::elf;
 use crate::errno::{Errno, KResult};
 use crate::fs::{self, Ctx, Dev, Ino, Kind, Tmpfs};
 use crate::hal::Hal;
+use crate::irq::{self, Raised, Source};
 use crate::mm::aspace::{SIGTRAMP, STACK_SIZE, STACK_TOP, Segv};
 use crate::mm::{AddressSpace, Blob, FrameAlloc, Mm, PAGE, Prot, VmaKind, page_down, page_up};
 use crate::pipe::Pipe;
@@ -110,6 +119,11 @@ pub struct Kernel<H: Hal> {
     pub(crate) fifo_wait: BTreeMap<Pid, (usize, bool, u64)>,
     /// the console terminal
     pub tty: Tty,
+    /// interrupt lines, their sources and counters
+    pub irqs: irq::Table,
+    /// bytes the console interrupt took from the UART, not yet through the
+    /// terminal's line discipline
+    pub console_rx: irq::Ring,
     /// Bumped by every event that could unblock a waiting syscall.
     pub generation: u64,
     /// set when the machine should power off
@@ -132,6 +146,10 @@ impl<H: Hal> Kernel<H> {
     /// A kernel with an empty filesystem and no processes.
     pub fn new(mut hal: H, frames: FrameAlloc, kernel_root: u64) -> Self {
         let rng = hal.entropy() | 1;
+        let lines = hal.irq_lines();
+        let mut irqs = irq::Table::default();
+        irqs.register(lines.timer, Source::Timer);
+        irqs.register(lines.console, Source::Console);
         Kernel {
             hal,
             arch: <H::Frame as UserFrame>::ARCH,
@@ -149,6 +167,8 @@ impl<H: Hal> Kernel<H> {
             futexes: BTreeMap::new(),
             fifo_wait: BTreeMap::new(),
             tty: Tty::default(),
+            irqs,
+            console_rx: irq::Ring::default(),
             generation: 0,
             shutdown: None,
             trace: false,
@@ -198,6 +218,15 @@ impl<H: Hal> Kernel<H> {
         self.fs.write_file(b"/proc/cpuinfo", format!("processor\t: 0\nmodel name\t: minimal_os {machine}\n\n").as_bytes())?;
         self.log(&format!("initramfs: {n} entries, {} bytes", initrd.len()));
         self.trace = cmdline.trace;
+        if cmdline.no_console_irq {
+            self.log("console: receive interrupt left disabled (mos.console_irq=off): no console input");
+        } else {
+            // the line first, then the device: an interrupt the UART already
+            // has pending is then seen as a fresh request by the controller
+            let line = self.hal.irq_lines().console;
+            self.hal.irq_set_enabled(line, true);
+            self.hal.console_rx_irq(true);
+        }
         let init = match &cmdline.init {
             Some(p) => p.clone(),
             None => ["/sbin/init", "/init", "/bin/init", "/bin/sh"]
@@ -455,11 +484,68 @@ impl<H: Hal> Kernel<H> {
         Ok(fd)
     }
 
-    // ---- scheduling ----
+    // ---- interrupts ----
 
-    fn poll_console(&mut self) {
+    /// Handle the interrupts pending at the controller. The machine loop
+    /// calls this when an interrupt ended a thread's stay in user mode
+    /// (`taken`: the CPU did take an interrupt exception) and when its idle
+    /// wait returned (`taken` false: the wait may also end for no reason).
+    pub fn service_irqs(&mut self, taken: bool) {
+        let mut claimed = 0;
+        while claimed < irq::MAX_PER_SERVICE {
+            let Some(raised) = self.hal.irq_claim() else { break };
+            claimed += 1;
+            let line = match raised {
+                Raised::Line(line) => line,
+                Raised::Spurious => {
+                    self.irqs.spurious += 1;
+                    continue;
+                }
+            };
+            match self.irqs.dispatch(line) {
+                // the tick itself has no work: deadlines are checked by
+                // `schedule` and the time slice by `handle_trap`
+                Some(Source::Timer) => {}
+                Some(Source::Console) => self.console_irq(),
+                None => {
+                    // Nobody can quiet the device behind an unknown line, so
+                    // the line itself is masked: a level-triggered one would
+                    // otherwise be raised again forever.
+                    self.hal.irq_set_enabled(line, false);
+                    if self.irqs.first_unknown(line) {
+                        self.log(&format!("irq {line}: no handler, line masked"));
+                    }
+                }
+            }
+            self.hal.irq_end(line);
+        }
+        // an interrupt was taken and the controller had nothing to show
+        if claimed == 0 && taken {
+            self.irqs.spurious += 1;
+        }
+    }
+
+    /// The console UART has received bytes: move them all into the ring
+    /// (emptying the UART is what withdraws its interrupt, so this never
+    /// stops early) and run the line discipline. The ring is passed on to
+    /// the terminal whenever it fills, so bytes are dropped (and counted)
+    /// only when the terminal is full as well.
+    fn console_irq(&mut self) {
+        while let Some(b) = self.hal.console_read() {
+            if self.console_rx.is_full() {
+                self.feed_tty();
+            }
+            self.console_rx.push(b);
+        }
+        self.feed_tty();
+    }
+
+    /// Pass received bytes from the ring through the terminal's line
+    /// discipline, as far as the terminal has room: echo, signals for the
+    /// foreground group, and the wake-up of whoever waits for input.
+    pub(crate) fn feed_tty(&mut self) {
         while self.tty.can_accept() {
-            let Some(b) = self.hal.console_read() else { break };
+            let Some(b) = self.console_rx.pop() else { break };
             let r = self.tty.input(b);
             if !r.echo.is_empty() {
                 self.hal.console_write(&r.echo);
@@ -471,9 +557,12 @@ impl<H: Hal> Kernel<H> {
                     self.send_signal(pid, sig, SigInfo::default());
                 }
             }
+            // blocked readers and polls of the console run again
             self.generation += 1;
         }
     }
+
+    // ---- scheduling ----
 
     fn make_ready(&mut self, tid: Pid, front: bool) {
         if let Some(t) = self.threads.get_mut(&tid)
@@ -563,14 +652,13 @@ impl<H: Hal> Kernel<H> {
         }
     }
 
-    /// Decide what runs next. Call again after `Idle` once an interrupt (the
-    /// timer tick) has arrived.
+    /// Decide what runs next. After `Idle`, wait for an interrupt, hand it
+    /// to [`Kernel::service_irqs`] and call again.
     pub fn schedule(&mut self) -> Next {
         loop {
             if let Some(code) = self.shutdown {
                 return Next::Shutdown(code);
             }
-            self.poll_console();
             self.wake_blocked();
             let Some(tid) = self.runq.pop_front() else { return Next::Idle };
             let Some(t) = self.threads.get_mut(&tid) else { continue };
