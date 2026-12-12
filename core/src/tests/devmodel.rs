@@ -180,7 +180,8 @@ fn discovery_from_a_generated_device_tree() {
         paths,
         ["/intc@8000000", "/pl011@9000000", "/virtio_mmio@a000000", "/virtio_mmio@a000200", "/virtio_mmio@a000600", "/platform-bus@c000000/dev@1000"]
     );
-    let gic = IrqSpec::new(&[0, 1, 4]).unwrap();
+    // every interrupt is addressed to the controller (phandle 1)
+    let gic = IrqSpec::new(&[0, 1, 4]).unwrap().with_parent(1);
     assert_eq!(
         nodes[1],
         Node {
@@ -190,7 +191,7 @@ fn discovery_from_a_generated_device_tree() {
         }
     );
     assert_eq!(nodes[0].resources, [Resource::Window(0x0800_0000, 0x1_0000), Resource::Window(0x0801_0000, 0x1_0000)]);
-    assert_eq!(nodes[2].resources[1], Resource::Irq(IrqSpec::new(&[0, 16, 1]).unwrap()));
+    assert_eq!(nodes[2].resources[1], Resource::Irq(IrqSpec::new(&[0, 16, 1]).unwrap().with_parent(1)));
     // translated through the parent bus's ranges
     assert_eq!(nodes[5].resources, [Resource::Window(0x0c00_1000, 0x100)]);
     assert_eq!(

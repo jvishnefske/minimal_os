@@ -23,6 +23,7 @@ pub(crate) mod fakedev;
 mod files;
 mod irqs;
 mod net;
+mod platform;
 mod procs;
 mod signals;
 mod virtio;

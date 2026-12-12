@@ -105,21 +105,34 @@ pub enum Barrier {
     Full,
 }
 
-/// An interrupt specifier as the platform describes it (device-tree cells).
+/// An interrupt specifier as the platform's firmware describes it: the
+/// cells of a device-tree `interrupts` entry and the interrupt controller
+/// they are addressed to. Only that controller can say which of its lines
+/// the cells name.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct IrqSpec {
     /// the specifier's cells; the first `len` are valid
     pub cells: [u32; 4],
     /// number of valid cells
     pub len: u8,
+    /// the phandle of the specifier's interrupt parent (the device-tree
+    /// node of the controller it is addressed to); 0 where the platform has
+    /// one controller and no device tree (the fixed table of x86_64)
+    pub parent: u32,
 }
 
 impl IrqSpec {
-    /// A specifier from up to four cells (more are refused).
+    /// A specifier from up to four cells (more are refused), addressed to
+    /// the platform's only controller (parent 0).
     pub fn new(cells: &[u32]) -> Option<Self> {
-        let mut s = IrqSpec { cells: [0; 4], len: u8::try_from(cells.len()).ok()? };
+        let mut s = IrqSpec { cells: [0; 4], len: u8::try_from(cells.len()).ok()?, parent: 0 };
         s.cells.get_mut(..cells.len())?.copy_from_slice(cells);
         Some(s)
+    }
+    /// The same cells, addressed to the controller with phandle `parent`.
+    pub fn with_parent(mut self, parent: u32) -> Self {
+        self.parent = parent;
+        self
     }
     /// The valid cells.
     pub fn as_slice(&self) -> &[u32] {
