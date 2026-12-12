@@ -23,8 +23,9 @@ test initramfs; the serial console is the terminal.
 
 - `core/` (`mos-core`): the portable kernel, in safe Rust: memory management,
   tmpfs with `/proc` and `/dev`, pipes, loopback sockets, the tty, tasks,
-  signals, futexes, the scheduler, interrupt dispatch and the Linux syscall
-  layer for both architectures. Host unit tests run it on a fake machine.
+  signals, futexes, the scheduler, interrupt dispatch, the Linux syscall
+  layer for both architectures, and the driver model with virtio-mmio and
+  the block layer (`docs/specs/`). Host unit tests run it on a fake machine.
 - `kernel/` (`mos-kernel`): the machine layer and the only `unsafe`: boot
   code, trap entry and exit, the UART, the interrupt controller, clocks.
   x86_64 boots through PVH on QEMU's `pc` machine (8259, 8254, 16550);
