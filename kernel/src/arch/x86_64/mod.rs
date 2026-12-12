@@ -250,7 +250,8 @@ pub fn idle() {
     // (kernel_trap in trap.s) touches nothing but IRQ_PENDING and returns
     // here, where interrupts are disabled again. A second line may get in
     // before the `cli`: IRQ_PENDING has a bit for each.
-    unsafe { asm!("sti", "hlt", "cli", options(nomem, nostack)) };
+    // (No `nomem`: the handler that runs inside the halt writes that static.)
+    unsafe { asm!("sti", "hlt", "cli", options(nostack)) };
 }
 
 /// Power off. With QEMU's `isa-debug-exit` device the process exits with

@@ -183,26 +183,86 @@ fn without_the_console_interrupt_there_is_no_input<F: TestFrame>() {
     assert_eq!((sim.k.irqs.count(Source::Console), sim.k.irqs.count(Source::Timer), sim.k.hal.input.len()), (0, 20, 6));
 }
 
-/// Preemption still follows the clock, whichever line interrupted.
+/// IRQ-5: preemption follows the clock, whichever line interrupted: a thread
+/// interrupted before its slice is used up continues ahead of the others,
+/// one interrupted after it goes behind them.
 fn any_interrupt_from_user_mode_can_end_a_time_slice<F: TestFrame>() {
     let mut sim = Sim::<F>::boot();
     let c = sim.fork(1);
-    sim.pump();
-    // both are in user mode; run the machine loop by hand for thread 1
     let order = |sim: &Sim<F>| sim.k.runq.iter().copied().collect::<Vec<_>>();
-    sim.k.hal.pending.push_back(Raised::Line(FAKE_LINES.console));
-    sim.k.service_irqs(true);
-    sim.k.threads.get_mut(&1).unwrap().frame.set_irq();
-    sim.k.handle_trap(1);
-    assert_eq!(order(&sim).first(), Some(&1), "slice not used up: it continues first");
+    let irq = |sim: &mut Sim<F>, tid: Pid, line: u32| {
+        sim.k.hal.pending.push_back(Raised::Line(line));
+        sim.k.service_irqs(true);
+        sim.k.threads.get_mut(&tid).unwrap().frame.set_irq();
+        sim.k.handle_trap(tid);
+    };
+    // both are in user mode with fresh slices; the child is interrupted
+    // first, so that it is in the queue when thread 1's turn is decided
+    sim.pump();
+    irq(&mut sim, c, FAKE_LINES.timer);
+    irq(&mut sim, 1, FAKE_LINES.console);
+    assert_eq!(order(&sim), [1, c], "slice not used up: it continues first");
     sim.pump();
     sim.k.hal.now += 20_000_000;
-    sim.k.hal.pending.push_back(Raised::Line(FAKE_LINES.timer));
-    sim.k.service_irqs(true);
-    sim.k.threads.get_mut(&1).unwrap().frame.set_irq();
-    sim.k.handle_trap(1);
-    assert_eq!(order(&sim).last(), Some(&1), "slice over: it goes to the back");
-    assert!(sim.k.threads.contains_key(&c));
+    irq(&mut sim, c, FAKE_LINES.timer);
+    irq(&mut sim, 1, FAKE_LINES.console);
+    assert_eq!(order(&sim), [c, 1], "slice over: it goes to the back");
+}
+
+/// IRQ-5: time a thread spends blocked is not part of its slice. Waking
+/// after a long sleep it is not preempted by the first tick.
+fn time_blocked_does_not_count_against_the_slice<F: TestFrame>() {
+    let mut sim = Sim::<F>::boot();
+    let c = sim.fork(1);
+    let sleep = |sim: &mut Sim<F>, tid: Pid, ns: u64| {
+        let ts = sim.put(tid, &[0u64.to_le_bytes(), ns.to_le_bytes()].concat());
+        assert_eq!(sim.try_sys(tid, Sys::ClockNanosleep, &[1, 0, ts, 0]), None);
+    };
+    let tick = |sim: &mut Sim<F>, tid: Pid| {
+        sim.k.hal.now += 1_000_000;
+        sim.k.hal.pending.push_back(Raised::Line(FAKE_LINES.timer));
+        sim.k.service_irqs(true);
+        sim.k.threads.get_mut(&tid).unwrap().frame.set_irq();
+        sim.k.handle_trap(tid);
+    };
+    sleep(&mut sim, c, 60_000_000);
+    // thread 1 runs alone for a tick, so the slice is its own, then sleeps
+    tick(&mut sim, 1);
+    assert_eq!(sim.k.schedule(), Next::Run(1));
+    sleep(&mut sim, 1, 55_000_000);
+    assert_eq!(sim.k.schedule(), Next::Idle);
+    // both wake; thread 1 runs first and is interrupted a millisecond later
+    sim.k.hal.now += 61_000_000;
+    assert_eq!(sim.k.schedule(), Next::Run(1));
+    tick(&mut sim, 1);
+    assert_eq!(sim.k.runq.iter().copied().collect::<Vec<_>>(), [1, c], "1 ms into a new slice: not preempted");
+}
+
+/// IRQ-2: `TCSETSF` discards unread input, the part still in the ring
+/// included, so that stale bytes are not delivered after the flush.
+fn a_terminal_flush_discards_the_ring_too<F: TestFrame>() {
+    let mut sim = Sim::<F>::boot();
+    let tio = sim.alloc(1, 64);
+    assert_eq!(sim.sys(1, Sys::Ioctl, &[0, abi::TCGETS, tio]), 0);
+    let mut raw = sim.get(1, tio, 36);
+    let lflag = u32::from_le_bytes(raw[12..16].try_into().unwrap());
+    raw[12..16].copy_from_slice(&(lflag & !0o13).to_le_bytes());
+    let new = sim.put(1, &raw);
+    assert_eq!(sim.sys(1, Sys::Ioctl, &[0, abi::TCSETS, new]), 0);
+    // fill the terminal and put 500 more bytes in the ring
+    let old = vec![b'o'; 65536 + 500];
+    for chunk in old.chunks(4096) {
+        sim.type_keys(chunk);
+    }
+    assert_eq!((sim.k.console_rx.len(), sim.k.tty.pending()), (500, 65536));
+    assert_eq!(sim.sys(1, Sys::Ioctl, &[0, abi::TCSETSF, new]), 0);
+    assert_eq!((sim.k.console_rx.len(), sim.k.tty.pending()), (0, 0));
+    assert_eq!(sim.k.console_rx.dropped, 0, "discarded on request, not dropped");
+    let buf = sim.alloc(1, 8);
+    assert_eq!(sim.try_sys(1, Sys::Read, &[0, buf, 8]), None, "nothing to read after the flush");
+    sim.type_keys(b"n");
+    assert_eq!(sim.woke(1), 1);
+    assert_eq!(sim.get(1, buf, 1), b"n", "the new byte, not a stale one");
 }
 
 /// IRQ-5: a thread that never traps of its own accord loses the CPU when
@@ -250,5 +310,7 @@ both_arches!(
     proc_interrupts_reports_the_counters,
     without_the_console_interrupt_there_is_no_input,
     any_interrupt_from_user_mode_can_end_a_time_slice,
+    time_blocked_does_not_count_against_the_slice,
+    a_terminal_flush_discards_the_ring_too,
     a_spinning_thread_is_preempted_by_the_tick,
 );

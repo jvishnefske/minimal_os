@@ -188,6 +188,12 @@ impl Ring {
         Some(b)
     }
 
+    /// Discard what is stored (a terminal flush); the totals keep counting.
+    pub fn clear(&mut self) {
+        self.head = 0;
+        self.len = 0;
+    }
+
     /// Bytes stored.
     pub fn len(&self) -> usize {
         self.len
@@ -364,6 +370,15 @@ mod tests {
         }
         assert_eq!(r.pop(), Some(0x55));
         assert_eq!(r.pop(), None);
+        // a flush discards what is stored and leaves the totals alone
+        r.push(1);
+        r.push(2);
+        r.clear();
+        assert!(r.is_empty());
+        assert_eq!(r.pop(), None);
+        assert_eq!((r.received, r.dropped), (RING_SIZE as u64 + 5, 2));
+        assert!(r.push(3));
+        assert_eq!(r.pop(), Some(3));
     }
 
     #[test]

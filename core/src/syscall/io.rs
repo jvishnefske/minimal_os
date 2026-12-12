@@ -445,7 +445,12 @@ impl<H: Hal> Kernel<H> {
             abi::TCGETS => self.uwrite(tid, arg, &self.tty.termios.to_bytes())?,
             abi::TCSETS | abi::TCSETSW | abi::TCSETSF => {
                 let b = self.uread(tid, arg, 36)?;
-                self.tty.set_termios(Termios::from_bytes(&b), req == abi::TCSETSF);
+                let flush = req == abi::TCSETSF;
+                if flush {
+                    // unread input goes, the part still in the ring included
+                    self.console_rx.clear();
+                }
+                self.tty.set_termios(Termios::from_bytes(&b), flush);
                 self.generation += 1;
             }
             abi::TIOCGWINSZ => {
