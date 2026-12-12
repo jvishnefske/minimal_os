@@ -17,6 +17,7 @@ mod arch;
 #[path = "arch/x86_64/mod.rs"]
 mod arch;
 
+mod devices;
 mod heap;
 mod machine;
 
@@ -42,6 +43,8 @@ pub struct BootInfo<'a> {
     pub cmdline: &'a str,
     /// the kernel's top-level page table (x86_64), or 0
     pub kernel_root: u64,
+    /// the device tree, where the platform describes devices with one
+    pub dtb: Option<&'a [u8]>,
 }
 
 /// Console output for kernel messages before (and outside) the `Kernel`.
@@ -100,7 +103,11 @@ pub fn kmain(info: &BootInfo) -> ! {
         _ => &[],
     };
     let semihosting = cmdline.semihosting_exit;
-    let mut k = Kernel::new(Machine::new(), frames, info.kernel_root);
+    let mut machine = Machine::new();
+    if let Some(dtb) = info.dtb {
+        devices::boot(&mut machine, &mut frames, dtb, info.ram, &cmdline);
+    }
+    let mut k = Kernel::new(machine, frames, info.kernel_root);
     if let Err(e) = k.boot(initrd, &cmdline) {
         klog!("panic: cannot start init: errno {}", e.0);
         arch::shutdown(125, semihosting);

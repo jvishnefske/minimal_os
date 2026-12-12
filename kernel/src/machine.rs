@@ -1,7 +1,11 @@
 //! The `Hal` implementation: physical memory through the linear mapping,
-//! the console and the clocks of the architecture layer.
+//! the console and the clocks of the architecture layer; and the `DevIo`
+//! implementation drivers use: register access inside declared device
+//! windows, barriers, the clock and the log.
 
-use mos_core::hal::{Hal, PhysMem};
+use alloc::vec::Vec;
+
+use mos_core::hal::{Barrier, DevIo, Hal, PhysMem, Width};
 
 use crate::arch;
 
@@ -13,13 +17,31 @@ pub fn phys_to_virt(pa: u64) -> usize {
 /// The machine the kernel runs on.
 pub struct Machine {
     boot_epoch_ns: u64,
+    /// register windows the platform declared as device memory
+    windows: Vec<(u64, u64)>,
 }
 
 impl Machine {
     /// Read the wall clock once; from then on time comes from the counter.
     pub fn new() -> Self {
         let epoch = arch::rtc_seconds().saturating_mul(1_000_000_000);
-        Machine { boot_epoch_ns: epoch.saturating_sub(arch::now_ns()) }
+        Machine { boot_epoch_ns: epoch.saturating_sub(arch::now_ns()), windows: Vec::new() }
+    }
+
+    /// Declare a device's register window (spec 01, DM-3). Only windows
+    /// the linear mapping maps with device memory attributes are accepted.
+    pub fn declare_window(&mut self, base: u64, len: u64) -> bool {
+        let ok = base.checked_add(len).is_some_and(|end| arch::is_device_memory(base, end));
+        if ok {
+            self.windows.push((base, len));
+        }
+        ok
+    }
+
+    /// Whether an access of `w` at `pa` is aligned and inside a declared
+    /// window.
+    fn in_window(&self, pa: u64, w: Width) -> bool {
+        pa.is_multiple_of(w.bytes()) && self.windows.iter().any(|&(b, l)| pa >= b && pa.checked_add(w.bytes()).is_some_and(|end| end <= b + l))
     }
 }
 
@@ -80,5 +102,58 @@ impl Hal for Machine {
 
     fn hwcap(&self) -> (u64, u64) {
         arch::hwcap()
+    }
+}
+
+impl DevIo for Machine {
+    fn mmio_read(&mut self, pa: u64, width: Width) -> Option<u64> {
+        if !self.in_window(pa, width) {
+            return None;
+        }
+        let va = phys_to_virt(pa);
+        // SAFETY: `pa` is aligned for the access and inside a window the
+        // platform declared, which `declare_window` only accepts where the
+        // linear mapping uses device memory attributes (aarch64 boot.s; no
+        // window is accepted on x86_64). A
+        // volatile access of the register's width is how device registers
+        // are read; it touches no Rust object.
+        Some(unsafe {
+            match width {
+                Width::W8 => u64::from(core::ptr::read_volatile(va as *const u8)),
+                Width::W16 => u64::from(core::ptr::read_volatile(va as *const u16)),
+                Width::W32 => u64::from(core::ptr::read_volatile(va as *const u32)),
+                Width::W64 => core::ptr::read_volatile(va as *const u64),
+            }
+        })
+    }
+
+    fn mmio_write(&mut self, pa: u64, width: Width, value: u64) -> bool {
+        if !self.in_window(pa, width) {
+            return false;
+        }
+        let va = phys_to_virt(pa);
+        // SAFETY: as in `mmio_read`; the value fits the width (the register
+        // layer checks it, and the casts keep only the low bytes).
+        unsafe {
+            match width {
+                Width::W8 => core::ptr::write_volatile(va as *mut u8, value as u8),
+                Width::W16 => core::ptr::write_volatile(va as *mut u16, value as u16),
+                Width::W32 => core::ptr::write_volatile(va as *mut u32, value as u32),
+                Width::W64 => core::ptr::write_volatile(va as *mut u64, value),
+            }
+        }
+        true
+    }
+
+    fn barrier(&mut self, kind: Barrier) {
+        arch::barrier(kind);
+    }
+
+    fn clock_ns(&self) -> u64 {
+        arch::now_ns()
+    }
+
+    fn log(&mut self, args: core::fmt::Arguments) {
+        crate::klog!("{args}");
     }
 }

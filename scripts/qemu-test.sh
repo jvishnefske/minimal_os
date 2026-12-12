@@ -11,10 +11,11 @@ cd "$(dirname "$0")/.." || exit 2
 out=target/mos/$arch
 fail=0
 
-# t NAME STATUS "CMDLINE"; expected substrings on stdin
+# t NAME STATUS "CMDLINE" [extra qemu args...]; expected substrings on stdin
 t() {
     local name=$1 want=$2 cmdline=$3 status line ok=1
-    timeout "${MOS_TIMEOUT:-120}" scripts/qemu.sh "$arch" "$out/kernel" "$out/test.cpio" "$cmdline" </dev/null >"$out/$name.log" 2>&1
+    shift 3
+    timeout "${MOS_TIMEOUT:-120}" scripts/qemu.sh "$arch" "$out/kernel" "$out/test.cpio" "$cmdline" "$@" </dev/null >"$out/$name.log" 2>&1
     status=$?
     [[ $status == "$want" ]] || { echo "FAIL $name: exit status $status, expected $want" && ok=0; }
     while IFS= read -r line; do
@@ -68,6 +69,31 @@ EOF
 t no-init 125 "init=/bin/missing" <<'EOF'
 [mos] panic: cannot start init: errno 2
 EOF
+
+# specs 01 to 03: device tree records, virtio-mmio, virtio-blk and the
+# block layer; the self-test reads sector 0 and writes sector 1. QEMU
+# offers the legacy transport unless told otherwise, and only the modern one
+# is supported (spec 02).
+if [[ $arch == aarch64 ]]; then
+    img=$out/blk.img
+    rm -f "$img"
+    printf 'minimal_os block test' >"$img"
+    truncate -s 1M "$img"
+    t virtio-blk 0 "init=/bin/hello mos.blktest=1" \
+        -global virtio-mmio.force-legacy=false -drive "file=$img,if=none,format=raw,id=d0" -device virtio-blk-device,drive=d0 <<'EOF'
+[mos] virtio-blk: blk0: 2048 sectors, block size 512
+[mos] blk0: read ok
+[mos] blk0: write, flush and read back ok
+[mos] blk1: write, flush and read back ok
+[mos] devices: all unbound, 0 DMA frames not returned
+hello from user mode
+[mos] power off: exit status 0
+EOF
+    if [[ $(head -c 1024 "$img" | tail -c 512 | tr -d '\245' | wc -c) != 0 ]]; then
+        echo "FAIL virtio-blk: sector 1 of the disk image does not hold the test pattern"
+        fail=1
+    fi
+fi
 
 [[ $fail == 0 ]] && echo "qemu-test $arch: ok"
 exit "$fail"
