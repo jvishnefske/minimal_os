@@ -57,7 +57,7 @@ impl<T> Slab<T> {
 
     /// The reference count of `id` (0 if absent).
     pub fn refs(&self, id: usize) -> usize {
-        self.slots.get(id).and_then(|s| s.as_ref()).map_or(0, |s| s.0)
+        self.slots.get(id).and_then(Option::as_ref).map_or(0, |s| s.0)
     }
 
     /// Number of live objects.

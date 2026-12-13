@@ -226,24 +226,36 @@ impl Dev<'_> {
         true
     }
 
-    /// Steps 2 to 6 of `io`: geometry, sector 0, the pattern out and back,
-    /// and the calls that must be refused.
-    fn exercise(&mut self) -> bool {
+    /// Step 2 of `io`: the device's size and block size in bytes, from
+    /// BLKGETSIZE64 and BLKSSZGET, or None (reported) when either call fails
+    /// or the block size is not a power of two from SECTOR to MAX_IO.
+    fn geometry(&self) -> Option<(usize, usize)> {
         let name = self.name;
         let (mut size, mut bs) = (0u64, 0u32);
         let r = sys(nr::IOCTL, &[self.fd, BLKGETSIZE64, &raw mut size as usize]);
         if r != 0 {
-            return fail!("{name}: ioctl BLKGETSIZE64 returned {r}");
+            fail!("{name}: ioctl BLKGETSIZE64 returned {r}");
+            return None;
         }
         let r = sys(nr::IOCTL, &[self.fd, BLKSSZGET, &raw mut bs as usize]);
         if r != 0 {
-            return fail!("{name}: ioctl BLKSSZGET returned {r}");
+            fail!("{name}: ioctl BLKSSZGET returned {r}");
+            return None;
         }
         println!("blktest: {name}: {size} bytes, block size {bs}");
         let (size, bs) = (size as usize, bs as usize);
         if !bs.is_power_of_two() || !(SECTOR..=MAX_IO).contains(&bs) {
-            return fail!("{name}: the block size is not a power of two from {SECTOR} to {MAX_IO}");
+            fail!("{name}: the block size is not a power of two from {SECTOR} to {MAX_IO}");
+            return None;
         }
+        Some((size, bs))
+    }
+
+    /// Steps 2 to 6 of `io`: geometry, sector 0, the pattern out and back,
+    /// and the calls that must be refused.
+    fn exercise(&mut self) -> bool {
+        let name = self.name;
+        let Some((size, bs)) = self.geometry() else { return false };
         // With 512-byte blocks: sectors 1 to 8 in one write of 4096 bytes,
         // then sectors 9, 10 and 11 one by one. With larger blocks only the
         // single ones: blocks 1, 2 and 3.

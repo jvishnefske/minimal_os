@@ -280,31 +280,27 @@ impl Tmpfs {
                 if links > MAX_LINKS {
                     return Err(Errno::ELOOP);
                 }
-                if target.is_empty() {
-                    return Err(Errno::ENOENT);
-                }
-                if target[0] == b'/' {
-                    cur = ROOT;
-                }
-                rest = target;
-                rest.extend_from_slice(&after);
-                if rest.len() >= PATH_MAX {
-                    return Err(Errno::ENAMETOOLONG);
-                }
+                rest = splice_link(&mut cur, target, &after)?;
                 continue;
             }
             let next = next.ok_or(Errno::ENOENT)?;
             if last {
-                let n = self.get(next)?;
-                // /proc/self/fd is a directory whose entries exist only per process
-                if must_dir && !n.is_dir() && !matches!(n.kind, Kind::Proc(ProcNode::FdDir)) {
-                    return Err(Errno::ENOTDIR);
-                }
-                return Ok(next);
+                return self.last_component(next, must_dir);
             }
             cur = next;
             rest = after;
         }
+    }
+
+    /// The final component `next` of a resolved path, refused with ENOTDIR
+    /// when the path ended in a slash (`must_dir`) and it is not a directory.
+    fn last_component(&self, next: Ino, must_dir: bool) -> KResult<Ino> {
+        let n = self.get(next)?;
+        // /proc/self/fd is a directory whose entries exist only per process
+        if must_dir && !n.is_dir() && !matches!(n.kind, Kind::Proc(ProcNode::FdDir)) {
+            return Err(Errno::ENOTDIR);
+        }
+        Ok(next)
     }
 
     /// Resolve all but the last component of `path`: the directory, the
@@ -765,6 +761,23 @@ impl Tmpfs {
         self.truncate(ino, 0)?;
         self.write(ino, 0, data).map(|_| ())
     }
+}
+
+/// The path left to resolve after a symlink: `target` followed by what came
+/// after the link (`after`). An absolute target restarts at the root (`cur`).
+fn splice_link(cur: &mut Ino, target: Vec<u8>, after: &[u8]) -> KResult<Vec<u8>> {
+    if target.is_empty() {
+        return Err(Errno::ENOENT);
+    }
+    if target[0] == b'/' {
+        *cur = ROOT;
+    }
+    let mut rest = target;
+    rest.extend_from_slice(after);
+    if rest.len() >= PATH_MAX {
+        return Err(Errno::ENAMETOOLONG);
+    }
+    Ok(rest)
 }
 
 #[cfg(test)]

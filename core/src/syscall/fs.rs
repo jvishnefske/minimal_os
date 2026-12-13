@@ -166,25 +166,8 @@ impl<H: Hal> Kernel<H> {
                     FileKind::Snapshot(self.proc_snapshot(tid, node)?)
                 }
                 Kind::Fifo(pipe) => {
-                    let pipe = match pipe {
-                        Some(p) if self.pipes.get(*p).is_some() => *p,
-                        _ => {
-                            let p = self.pipes.insert(Pipe::default());
-                            // the inode keeps the pipe alive between opens
-                            self.pipes.retain(p);
-                            if let Kind::Fifo(slot) = &mut self.fs.get_mut(ino)?.kind {
-                                *slot = Some(p);
-                            }
-                            p
-                        }
-                    };
-                    if acc == abi::O_RDWR {
-                        return Err(self.unsupported("opening a FIFO read-write", 0x3000, Errno::EINVAL));
-                    }
-                    self.fifo_rendezvous(tid, pipe, acc == 0, flags & abi::O_NONBLOCK != 0)?;
-                    // wake the opener waiting at the other end
-                    self.generation += 1;
-                    if acc == 0 { FileKind::PipeR(pipe) } else { FileKind::PipeW(pipe) }
+                    let pipe = *pipe;
+                    self.open_fifo(tid, ino, pipe, acc, flags & abi::O_NONBLOCK != 0)?
                 }
                 Kind::Socket(_) => return Err(Errno::ENXIO.into()),
             }
@@ -205,6 +188,31 @@ impl<H: Hal> Kernel<H> {
     /// both proceed, and so does one whose peer came and went meanwhile.
     /// Non-blocking: a reader never waits, a writer without a reader gets
     /// `ENXIO`.
+    /// Opens the FIFO at `ino`, whose pipe is `pipe` if it has one still
+    /// alive: makes the pipe on first open, then waits for the other end
+    /// (`fifo_rendezvous`). `acc` is the access mode; read-write is refused.
+    fn open_fifo(&mut self, tid: Pid, ino: Ino, pipe: Option<usize>, acc: u32, nonblock: bool) -> Result<FileKind, SysErr> {
+        let pipe = match pipe {
+            Some(p) if self.pipes.get(p).is_some() => p,
+            _ => {
+                let p = self.pipes.insert(Pipe::default());
+                // the inode keeps the pipe alive between opens
+                self.pipes.retain(p);
+                if let Kind::Fifo(slot) = &mut self.fs.get_mut(ino)?.kind {
+                    *slot = Some(p);
+                }
+                p
+            }
+        };
+        if acc == abi::O_RDWR {
+            return Err(self.unsupported("opening a FIFO read-write", 0x3000, Errno::EINVAL));
+        }
+        self.fifo_rendezvous(tid, pipe, acc == 0, nonblock)?;
+        // wake the opener waiting at the other end
+        self.generation += 1;
+        Ok(if acc == 0 { FileKind::PipeR(pipe) } else { FileKind::PipeW(pipe) })
+    }
+
     fn fifo_rendezvous(&mut self, tid: Pid, pipe: usize, reading: bool, nonblock: bool) -> Result<(), SysErr> {
         let p = self.pipes.get(pipe).ok_or(Errno::ENXIO)?;
         let (peers, peer_opens) = if reading { (p.writers, p.w_opens) } else { (p.readers, p.r_opens) };
