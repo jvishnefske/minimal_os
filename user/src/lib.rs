@@ -433,7 +433,7 @@ fn irq_row(row: &[u8]) -> Option<(u64, &[u8])> {
     let count = rest[..digits].iter().fold(0u64, |n, &b| n * 10 + (b - b'0') as u64);
     let name = rest[digits..].trim_ascii();
     let untriggered = [b"edge".as_slice(), b"level"].iter().find_map(|trigger| name.strip_prefix(*trigger)).filter(|more| more.first() == Some(&b' '));
-    Some((count, untriggered.map_or(name, |more| more.trim_ascii_start())))
+    Some((count, untriggered.map_or(name, <[u8]>::trim_ascii_start)))
 }
 
 /// The count on the row of `/proc/interrupts` whose name is exactly `name`

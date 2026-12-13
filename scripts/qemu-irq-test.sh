@@ -40,52 +40,55 @@ sent=0
 trap '[[ -n $qemu_pid ]] && kill "$qemu_pid" 2>/dev/null; rm -rf "$tmp"' EXIT
 
 bad() {
-    echo "FAIL $name: $1"
+    local why=$1
+    echo "FAIL $name: $why"
     ok=0
 }
 
 # start NAME "CMDLINE": boot in the background, serial input from fd 3
 start() {
-    name=$1 log=$out/$1.log ok=1 sent=0
-    local fifo=$tmp/$1.fifo
+    local cmdline=$2
+    name=$1 log=$out/$name.log ok=1 sent=0
+    local fifo=$tmp/$name.fifo
     mkfifo "$fifo"
     # read-write: opening does not block, and QEMU never sees end of file
     exec 3<>"$fifo"
     : >"$log"
-    timeout "${MOS_TIMEOUT:-120}" scripts/qemu.sh "$arch" "$out/kernel" "$out/test.cpio" "$2" <"$fifo" >"$log" 2>&1 3>&- &
+    timeout "${MOS_TIMEOUT:-120}" scripts/qemu.sh "$arch" "$out/kernel" "$out/test.cpio" "$cmdline" <"$fifo" >"$log" 2>&1 3>&- &
     qemu_pid=$!
 }
 
 # wait_for MARKER: until the guest has printed it (or QEMU is gone)
 wait_for() {
-    local i
+    local marker=$1 i
     for ((i = 0; i < 600; i++)); do
-        grep -qF -- "$1" "$log" && return 0
+        grep -qF -- "$marker" "$log" && return 0
         kill -0 "$qemu_pid" 2>/dev/null || break
         sleep 0.1
     done
-    grep -qF -- "$1" "$log" && return 0
-    bad "never printed: $1"
+    grep -qF -- "$marker" "$log" && return 0
+    bad "never printed: $marker"
     return 1
 }
 
 # after MARKER LINE: once the guest has printed MARKER and has been blocked
 # for a second, send LINE (and a newline) down the serial line
 after() {
-    wait_for "$1" || return 1
+    local marker=$1 line=$2
+    wait_for "$marker" || return 1
     sleep 1
-    printf '%s\n' "$2" >&3
-    sent=$((sent + ${#2} + 1))
+    printf '%s\n' "$line" >&3
+    sent=$((sent + ${#line} + 1))
 }
 
 # finish STATUS: wait for QEMU; expected substrings on stdin
 finish() {
-    local status line
+    local want=$1 status line
     wait "$qemu_pid"
     status=$?
     qemu_pid=
     exec 3>&-
-    [[ $status == "$1" ]] || bad "exit status $status, expected $1"
+    [[ $status == "$want" ]] || bad "exit status $status, expected $want"
     while IFS= read -r line; do
         grep -qF -- "$line" "$log" || bad "missing: $line"
     done
@@ -96,7 +99,8 @@ finish() {
 # totals) or "LABEL: COUNT  TRIGGER  NAME" (an interrupt line, TRIGGER being
 # edge or level); the trigger is not part of the name.
 counter() {
-    tr -d '\r' <"$log" | awk -v want="$1" '
+    local name=$1
+    tr -d '\r' <"$log" | awk -v want="$name" '
         /^irqtest: (before|after)$/ { v = ""; next }
         {
             i = index($0, ":")

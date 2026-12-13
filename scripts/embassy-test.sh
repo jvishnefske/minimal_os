@@ -72,7 +72,8 @@ verdict() {
 
 # boot CMDLINE LABEL: one boot with standard input from /dev/null
 boot() {
-    timeout "${MOS_TIMEOUT:-120}" scripts/qemu.sh "$arch" "$out/kernel" "$out/embassy.cpio" "$1" </dev/null >"$log/$2.log" 2>&1
+    local cmdline=$1 label=$2
+    timeout "${MOS_TIMEOUT:-120}" scripts/qemu.sh "$arch" "$out/kernel" "$out/embassy.cpio" "$cmdline" </dev/null >"$log/$label.log" 2>&1
 }
 
 boot "init=/bin/mos-run -- /bin/embassy-demo" checks

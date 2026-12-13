@@ -89,88 +89,131 @@ pub struct FileInfo {
 pub fn strip_comments(src: &str) -> String {
     let b: Vec<char> = src.chars().collect();
     let mut out = String::with_capacity(src.len());
-    let blank = |out: &mut String, c: char| out.push(if c == '\n' { '\n' } else { ' ' });
     let mut i = 0;
     while i < b.len() {
         let c = b[i];
         let next = b.get(i + 1).copied();
-        if c == '/' && next == Some('/') {
-            while i < b.len() && b[i] != '\n' {
-                blank(&mut out, b[i]);
-                i += 1;
-            }
+        i = if c == '/' && next == Some('/') {
+            line_comment(&b, i, &mut out)
         } else if c == '/' && next == Some('*') {
-            let mut depth = 0usize;
-            while i < b.len() {
-                if b[i] == '/' && b.get(i + 1) == Some(&'*') {
-                    depth += 1;
-                    out.push_str("  ");
-                    i += 2;
-                } else if b[i] == '*' && b.get(i + 1) == Some(&'/') {
-                    depth -= 1;
-                    out.push_str("  ");
-                    i += 2;
-                    if depth == 0 {
-                        break;
-                    }
-                } else {
-                    blank(&mut out, b[i]);
-                    i += 1;
-                }
-            }
-        } else if c == 'r' && matches!(next, Some('"') | Some('#')) && !prev_is_ident(&b, i) && raw_string_hashes(&b, i + 1).is_some() {
-            // r, the hashes and the quote are kept; the contents are blanked.
-            let hashes = raw_string_hashes(&b, i + 1).unwrap_or(0);
-            let open = 2 + hashes;
-            out.extend(&b[i..i + open]);
-            i += open;
-            while i < b.len() {
-                if b[i] == '"' && (0..hashes).all(|k| b.get(i + 1 + k) == Some(&'#')) {
-                    out.extend(&b[i..i + 1 + hashes]);
-                    i += 1 + hashes;
-                    break;
-                }
-                blank(&mut out, b[i]);
-                i += 1;
-            }
+            block_comment(&b, i, &mut out)
+        } else if let Some(hashes) = raw_string_at(&b, i) {
+            raw_string(&b, i, hashes, &mut out)
         } else if c == '"' {
-            out.push('"');
-            i += 1;
-            while i < b.len() && b[i] != '"' {
-                if b[i] == '\\' && i + 1 < b.len() {
-                    blank(&mut out, b[i]);
-                    i += 1;
-                }
-                blank(&mut out, b[i]);
-                i += 1;
-            }
-            if i < b.len() {
-                out.push('"');
-                i += 1;
-            }
+            string_literal(&b, i, &mut out)
         } else if c == '\'' && is_char_literal(&b, i) {
-            out.push('\'');
-            i += 1;
-            while i < b.len() && b[i] != '\'' {
-                if b[i] == '\\' {
-                    out.push(' ');
-                    i += 1;
-                }
-                if i < b.len() {
-                    blank(&mut out, b[i]);
-                    i += 1;
-                }
-            }
-            if i < b.len() {
-                out.push('\'');
-                i += 1;
-            }
+            char_literal(&b, i, &mut out)
         } else {
             out.push(c);
+            i + 1
+        };
+    }
+    out
+}
+
+/// Push a blank for `c`: a line break stays one, anything else is a space.
+fn blank(out: &mut String, c: char) {
+    out.push(if c == '\n' { '\n' } else { ' ' });
+}
+
+/// A `//` comment at `b[i]`, blanked to the end of its line: where the scan
+/// goes on.
+fn line_comment(b: &[char], mut i: usize, out: &mut String) -> usize {
+    while i < b.len() && b[i] != '\n' {
+        blank(out, b[i]);
+        i += 1;
+    }
+    i
+}
+
+/// A `/* */` comment at `b[i]`, nested ones included, blanked: where the
+/// scan goes on.
+fn block_comment(b: &[char], mut i: usize, out: &mut String) -> usize {
+    let mut depth = 0usize;
+    while i < b.len() {
+        if b[i] == '/' && b.get(i + 1) == Some(&'*') {
+            depth += 1;
+            out.push_str("  ");
+            i += 2;
+        } else if b[i] == '*' && b.get(i + 1) == Some(&'/') {
+            depth -= 1;
+            out.push_str("  ");
+            i += 2;
+            if depth == 0 {
+                break;
+            }
+        } else {
+            blank(out, b[i]);
             i += 1;
         }
     }
-    out
+    i
+}
+
+/// At `b[i]`, an `r` that opens a raw string (not the end of an identifier):
+/// the number of `#` it has.
+fn raw_string_at(b: &[char], i: usize) -> Option<usize> {
+    let opens = b[i] == 'r' && matches!(b.get(i + 1), Some('"') | Some('#')) && !prev_is_ident(b, i);
+    if opens { raw_string_hashes(b, i + 1) } else { None }
+}
+
+/// A raw string at `b[i]` with `hashes` hashes: `r`, the hashes and the
+/// quotes are kept, the contents blanked. Where the scan goes on.
+fn raw_string(b: &[char], mut i: usize, hashes: usize, out: &mut String) -> usize {
+    let open = 2 + hashes;
+    out.extend(&b[i..i + open]);
+    i += open;
+    while i < b.len() {
+        if b[i] == '"' && (0..hashes).all(|k| b.get(i + 1 + k) == Some(&'#')) {
+            out.extend(&b[i..i + 1 + hashes]);
+            return i + 1 + hashes;
+        }
+        blank(out, b[i]);
+        i += 1;
+    }
+    i
+}
+
+/// A `"` string at `b[i]`: the quotes are kept, the contents (escapes
+/// included) blanked. Where the scan goes on.
+fn string_literal(b: &[char], mut i: usize, out: &mut String) -> usize {
+    out.push('"');
+    i += 1;
+    while i < b.len() && b[i] != '"' {
+        if b[i] == '\\' && i + 1 < b.len() {
+            blank(out, b[i]);
+            i += 1;
+        }
+        blank(out, b[i]);
+        i += 1;
+    }
+    if i < b.len() {
+        out.push('"');
+        i += 1;
+    }
+    i
+}
+
+/// A char literal at `b[i]`: the quotes are kept, the contents blanked.
+/// Where the scan goes on.
+fn char_literal(b: &[char], mut i: usize, out: &mut String) -> usize {
+    out.push('\'');
+    i += 1;
+    while i < b.len() && b[i] != '\'' {
+        if b[i] == '\\' {
+            out.push(' ');
+            i += 1;
+        }
+        if i < b.len() {
+            blank(out, b[i]);
+            i += 1;
+        }
+    }
+    if i < b.len() {
+        out.push('\'');
+        i += 1;
+    }
+    i
 }
 
 fn is_ident(c: char) -> bool {

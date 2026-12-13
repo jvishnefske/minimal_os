@@ -89,7 +89,7 @@ impl World {
     }
     fn add(&mut self, name: &str, compat: &[&str], resources: Vec<Resource>) -> DevId {
         let (m, mut env) = self.env();
-        m.add_record(&mut env, name.into(), Identity::Compatible(compat.iter().map(|s| s.to_string()).collect()), resources)
+        m.add_record(&mut env, name.into(), Identity::Compatible(compat.iter().map(ToString::to_string).collect()), resources)
     }
     fn register(&mut self, d: Box<dyn Driver<H, Stash>>) {
         let (m, mut env) = self.env();
