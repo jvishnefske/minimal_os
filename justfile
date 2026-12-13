@@ -28,6 +28,13 @@ check:
 coverage:
     scripts/coverage.sh {{coverage_floor}}
 
+# fuzz each target in fuzz/ for SECS seconds: the parsers of the portable core
+# (ELF, cpio, device tree, command line, tty, path resolution). Needs rustup's
+# nightly and cargo-fuzz (`cargo install cargo-fuzz`), so run it outside the
+# dev shell; fuzz/README.md has the details.
+fuzz secs="60":
+    cd fuzz && for t in $(cargo fuzz list); do cargo fuzz run "$t" "corpus-work/$t" "corpus/$t" -- -max_total_time={{secs}} || exit 1; done
+
 # The second script feeds console input from the host over a FIFO and checks
 # that it arrives through the UART receive interrupt.
 
