@@ -1,0 +1,103 @@
+name: Fuzz
+
+# cargo-fuzz (libFuzzer) targets in fuzz/: a short run on every pull
+# request and push to main, a longer one nightly. The corpus each run
+# grows is cached, so the nightly runs build on each other; crashes are
+# uploaded as artifacts.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds to fuzz each target
+        required: false
+        default: "600"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_FUZZ_VERSION: "0.13.2"
+
+jobs:
+  fuzz:
+    name: fuzz (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [elf, cpio, fdt, cmdline, tty, fs_resolve]
+    defaults:
+      run:
+        working-directory: fuzz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # fuzz/rust-toolchain.toml asks for nightly (the rest of the repository
+      # stays on its pinned stable)
+      - name: Install the toolchain
+        run: rustup toolchain install
+
+      - name: Cache cargo-fuzz
+        id: cargo-fuzz
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-fuzz
+          key: cargo-fuzz-${{ runner.os }}-${{ env.CARGO_FUZZ_VERSION }}
+
+      - name: Install cargo-fuzz
+        if: steps.cargo-fuzz.outputs.cache-hit != 'true'
+        run: cargo install cargo-fuzz --locked --version "$CARGO_FUZZ_VERSION"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: fuzz
+          key: ${{ matrix.target }}
+
+      # the corpus earlier runs grew; the checked-in seeds stay in corpus/
+      - name: Restore corpus
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/corpus-work/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+
+      - name: Fuzz
+        env:
+          TARGET: ${{ matrix.target }}
+          EVENT: ${{ github.event_name }}
+          INPUT_SECONDS: ${{ inputs.seconds }}
+        run: |
+          case "$EVENT" in
+            schedule) secs=600 ;;
+            workflow_dispatch) secs="${INPUT_SECONDS:-600}" ;;
+            *) secs=60 ;;
+          esac
+          if ! [[ "$secs" =~ ^[0-9]+$ ]]; then
+            echo "seconds must be a whole number, not '$secs'" >&2
+            exit 1
+          fi
+          mkdir -p "corpus-work/$TARGET"
+          cargo fuzz run "$TARGET" "corpus-work/$TARGET" "corpus/$TARGET" -- \
+            -max_total_time="$secs" -timeout=10 -rss_limit_mb=2048
+
+      - name: Upload crashes
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts-${{ matrix.target }}
+          path: fuzz/artifacts/
+          if-no-files-found: ignore

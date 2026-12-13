@@ -1,0 +1,58 @@
+[package]
+name = "mos-core-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "cargo-fuzz targets for mos-core's parsers (see README.md)"
+
+[package.metadata]
+cargo-fuzz = true
+
+# not part of the main workspace: built only by `cargo fuzz`
+[workspace]
+
+[dependencies]
+libfuzzer-sys = { version = "0.4", features = ["arbitrary-derive"] }
+mos-core = { path = "../core" }
+
+[[bin]]
+name = "elf"
+path = "fuzz_targets/elf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cpio"
+path = "fuzz_targets/cpio.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fdt"
+path = "fuzz_targets/fdt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cmdline"
+path = "fuzz_targets/cmdline.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tty"
+path = "fuzz_targets/tty.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fs_resolve"
+path = "fuzz_targets/fs_resolve.rs"
+test = false
+doc = false
+bench = false

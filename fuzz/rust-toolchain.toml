@@ -1,0 +1,5 @@
+# cargo-fuzz needs nightly (libFuzzer's sanitizer flags); the rest of the
+# repository stays on the pinned stable toolchain.
+[toolchain]
+channel = "nightly"
+profile = "minimal"

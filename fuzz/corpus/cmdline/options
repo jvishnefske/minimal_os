@@ -1,0 +1,1 @@
+mos.ramdisk=32 mos.irq_off=virtio0 mos.exit=semihosting "RUST_STD_TEST=a b" mos.console_irq=off

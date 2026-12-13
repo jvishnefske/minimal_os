@@ -44,13 +44,13 @@ const EM_X86_64: u16 = 62;
 const EM_AARCH64: u16 = 183;
 
 fn u16_at(d: &[u8], o: usize) -> KResult<u16> {
-    Ok(u16::from_le_bytes(d.get(o..o + 2).ok_or(Errno::ENOEXEC)?.try_into().map_err(|_| Errno::ENOEXEC)?))
+    Ok(u16::from_le_bytes(d.get(o..o.checked_add(2).ok_or(Errno::ENOEXEC)?).ok_or(Errno::ENOEXEC)?.try_into().map_err(|_| Errno::ENOEXEC)?))
 }
 fn u32_at(d: &[u8], o: usize) -> KResult<u32> {
-    Ok(u32::from_le_bytes(d.get(o..o + 4).ok_or(Errno::ENOEXEC)?.try_into().map_err(|_| Errno::ENOEXEC)?))
+    Ok(u32::from_le_bytes(d.get(o..o.checked_add(4).ok_or(Errno::ENOEXEC)?).ok_or(Errno::ENOEXEC)?.try_into().map_err(|_| Errno::ENOEXEC)?))
 }
 fn u64_at(d: &[u8], o: usize) -> KResult<u64> {
-    Ok(u64::from_le_bytes(d.get(o..o + 8).ok_or(Errno::ENOEXEC)?.try_into().map_err(|_| Errno::ENOEXEC)?))
+    Ok(u64::from_le_bytes(d.get(o..o.checked_add(8).ok_or(Errno::ENOEXEC)?).ok_or(Errno::ENOEXEC)?.try_into().map_err(|_| Errno::ENOEXEC)?))
 }
 
 /// Parse a static, non-PIE ELF64 executable for `arch`. Anything else
@@ -76,16 +76,15 @@ pub fn parse(data: &[u8], arch: Arch) -> KResult<Image> {
     }
     let mut segments = Vec::new();
     let mut phdr = 0;
+    // the program header table's end (at most 128 entries of 64 KiB each:
+    // only the addition can overflow)
+    let phend = phoff.checked_add(phent * phnum).ok_or(Errno::ENOEXEC)?;
     for i in 0..phnum {
         let o = usize::try_from(phoff + i * phent).map_err(|_| Errno::ENOEXEC)?;
-        let ty = u32_at(data, o)?;
-        let seg = Segment {
-            flags: u32_at(data, o + 4)?,
-            offset: u64_at(data, o + 8)?,
-            vaddr: u64_at(data, o + 16)?,
-            filesz: u64_at(data, o + 32)?,
-            memsz: u64_at(data, o + 40)?,
-        };
+        // the 56 bytes of an `Elf64_Phdr`; the fields sit at fixed offsets
+        let ph = data.get(o..).and_then(|d| d.get(..56)).ok_or(Errno::ENOEXEC)?;
+        let ty = u32_at(ph, 0)?;
+        let seg = Segment { flags: u32_at(ph, 4)?, offset: u64_at(ph, 8)?, vaddr: u64_at(ph, 16)?, filesz: u64_at(ph, 32)?, memsz: u64_at(ph, 40)? };
         match ty {
             PT_INTERP | PT_DYNAMIC => return Err(Errno::ENOEXEC),
             PT_PHDR => phdr = seg.vaddr,
@@ -100,7 +99,7 @@ pub fn parse(data: &[u8], arch: Arch) -> KResult<Image> {
                 {
                     return Err(Errno::ENOEXEC);
                 }
-                if phdr == 0 && seg.offset <= phoff && phoff + phent * phnum <= file_end {
+                if phdr == 0 && seg.offset <= phoff && phend <= file_end {
                     phdr = seg.vaddr + (phoff - seg.offset);
                 }
                 segments.push(seg);
@@ -206,5 +205,23 @@ mod tests {
         let mut be = good;
         be[5] = 2;
         assert_eq!(parse(&be, Arch::X86_64), Err(Errno::ENOEXEC));
+    }
+
+    /// Found by the `elf` fuzz target: a program header offset near the top
+    /// of the address space overflowed computing where the table and its
+    /// fields end.
+    #[test]
+    fn huge_program_header_offsets_are_enoexec() {
+        let good = build::exe(Arch::X86_64, 0x40_1000, &[(0x40_1000, 5, b"code", 4)]);
+        for phoff in [u64::MAX, u64::MAX - 8, u64::MAX - 56, u64::MAX - 0x1000] {
+            let mut elf = good.clone();
+            elf[32..40].copy_from_slice(&phoff.to_le_bytes());
+            assert_eq!(parse(&elf, Arch::X86_64), Err(Errno::ENOEXEC), "phoff {phoff:#x}");
+        }
+        // a table that starts in the file but runs past its end
+        let mut elf = good;
+        let phoff = elf.len() as u64 - 20;
+        elf[32..40].copy_from_slice(&phoff.to_le_bytes());
+        assert_eq!(parse(&elf, Arch::X86_64), Err(Errno::ENOEXEC));
     }
 }
