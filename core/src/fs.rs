@@ -795,6 +795,18 @@ mod tests {
     }
 
     /// The tree rust-std's `fs` example builds to exercise `canonicalize`.
+    #[test]
+    fn a_symlink_target_is_spliced_in_front_of_the_rest_of_the_path() {
+        let mut cur: Ino = 7;
+        assert_eq!(splice_link(&mut cur, b"b/c".to_vec(), b"/d"), Ok(b"b/c/d".to_vec()));
+        assert_eq!(cur, 7, "a relative target stays where the link is");
+        assert_eq!(splice_link(&mut cur, b"/etc".to_vec(), b""), Ok(b"/etc".to_vec()));
+        assert_eq!(cur, ROOT, "an absolute target starts again at the root");
+        assert_eq!(splice_link(&mut cur, Vec::new(), b"/x"), Err(Errno::ENOENT));
+        let long = alloc::vec![b'a'; PATH_MAX - 1];
+        assert_eq!(splice_link(&mut cur, long, b"/b"), Err(Errno::ENAMETOOLONG));
+    }
+
     fn tree() -> Tmpfs {
         let mut fs = fs();
         let a = fs.mkdir(ROOT, b"a", 0o755).unwrap();
