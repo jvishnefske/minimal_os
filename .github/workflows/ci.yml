@@ -10,6 +10,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    # ready_for_review re-runs the checks, including the SonarCloud scan, when a draft is marked ready.
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
@@ -53,6 +55,50 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: nix develop -c just coverage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lcov
+          path: target/coverage/lcov.info
+          if-no-files-found: error
+
+  # CI analysis, so SonarCloud gets the coverage report (automatic analysis
+  # can't import one). Needs the SONAR_TOKEN secret and automatic analysis
+  # turned off.
+  sonar:
+    name: SonarCloud
+    needs: coverage
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history for blame and new-code detection
+          persist-credentials: false
+      # The analyzer runs clippy: the toolchain rust-toolchain.toml pins
+      # (with clippy), installed by rustup.
+      - run: rustup show
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lcov
+          path: target/coverage
+      # sonar.sources lists core/src's files one by one (its test modules
+      # sit beside them); fail if a tracked file is in neither list.
+      - name: Every tracked file is a source or a test
+        run: scripts/sonar-paths.sh
+      - name: Check for the SonarCloud token
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [ -z "$SONAR_TOKEN" ]; then
+            echo "::error::SONAR_TOKEN secret is not set; SonarCloud can't receive this analysis."
+            exit 1
+          fi
+      - name: SonarCloud scan
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
   qemu:
     name: QEMU ${{ matrix.arch }}

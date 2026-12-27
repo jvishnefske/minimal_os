@@ -4,9 +4,10 @@
 #
 #   scripts/coverage.sh [FLOOR]
 #
-# Prints the per-file report; with FLOOR (a percentage) exits 1 when total
-# line coverage is below it. Test code itself (tests.rs, tests/, testutil.rs)
-# is not counted.
+# Prints the per-file report and writes it as lcov to target/coverage/lcov.info
+# (SonarCloud reads that); with FLOOR (a percentage) exits 1 when total line
+# coverage is below it. Test code itself (tests.rs, tests/, testutil.rs) is not
+# counted.
 set -euo pipefail
 
 floor=${1:-}
@@ -27,8 +28,11 @@ while IFS= read -r exe; do objects+=(--object "$exe"); done < <(
         sed -n 's/.*"executable":"\([^"]*\)".*/\1/p'
 )
 "$tools/llvm-profdata" merge -sparse "$dir"/profraw/*.profraw -o "$dir/merged.profdata"
+ignore='(/\.cargo/|/rustc/|/tests\.rs$|/tests/|/testutil\.rs$)'
 "$tools/llvm-cov" report --instr-profile="$dir/merged.profdata" "${objects[@]}" \
-    --ignore-filename-regex='(/\.cargo/|/rustc/|/tests\.rs$|/tests/|/testutil\.rs$)' | tee "$dir/report.txt"
+    --ignore-filename-regex="$ignore" | tee "$dir/report.txt"
+"$tools/llvm-cov" export --format=lcov --instr-profile="$dir/merged.profdata" "${objects[@]}" \
+    --ignore-filename-regex="$ignore" > "$dir/lcov.info"
 
 total=$(awk '$1 == "TOTAL" { gsub("%", "", $10); print $10 }' "$dir/report.txt")
 echo "line coverage: $total%"
