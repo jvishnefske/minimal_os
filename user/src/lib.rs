@@ -308,11 +308,16 @@ unsafe extern "C" fn _start() -> ! {
 /// `clone(flags, stack, ptid, ctid, tls)`: in the child, pops `entry` and
 /// `arg` off the new stack and calls `entry(arg)`, which must not return.
 ///
+/// The parameters, in order, are `flags: usize`, `stack: *mut usize`,
+/// `ptid: *mut u32`, `ctid: *mut u32` and `tls: usize`. They have no Rust
+/// bindings: the body is assembly that reads them from the argument
+/// registers, so a name would be a variable nothing uses.
+///
 /// # Safety
 /// `stack` must point to a mapped stack holding `entry, arg` at its top.
 #[cfg(target_arch = "x86_64")]
 #[unsafe(naked)]
-pub unsafe extern "C" fn clone_thread(flags: usize, stack: *mut usize, ptid: *mut u32, ctid: *mut u32, tls: usize) -> isize {
+pub unsafe extern "C" fn clone_thread(_: usize, _: *mut usize, _: *mut u32, _: *mut u32, _: usize) -> isize {
     naked_asm!(
         "mov r10, rcx", "mov eax, {nr}", "syscall", "test rax, rax", "jnz 2f", "xor ebp, ebp", "pop rax", "pop rdi", "and rsp, -16", "call rax", "ud2", "2:",
         "ret",
@@ -323,11 +328,16 @@ pub unsafe extern "C" fn clone_thread(flags: usize, stack: *mut usize, ptid: *mu
 /// `clone(flags, stack, ptid, ctid, tls)`: in the child, pops `entry` and
 /// `arg` off the new stack and calls `entry(arg)`, which must not return.
 ///
+/// The parameters, in order, are `flags: usize`, `stack: *mut usize`,
+/// `ptid: *mut u32`, `ctid: *mut u32` and `tls: usize`. They have no Rust
+/// bindings: the body is assembly that reads them from the argument
+/// registers, so a name would be a variable nothing uses.
+///
 /// # Safety
 /// `stack` must point to a mapped stack holding `entry, arg` at its top.
 #[cfg(target_arch = "aarch64")]
 #[unsafe(naked)]
-pub unsafe extern "C" fn clone_thread(flags: usize, stack: *mut usize, ptid: *mut u32, ctid: *mut u32, tls: usize) -> isize {
+pub unsafe extern "C" fn clone_thread(_: usize, _: *mut usize, _: *mut u32, _: *mut u32, _: usize) -> isize {
     // the kernel's argument order here is (flags, stack, ptid, tls, ctid)
     naked_asm!(
         "mov x5, x3", "mov x3, x4", "mov x4, x5", "mov x8, #{nr}", "svc 0", "cbnz x0, 2f", "ldp x1, x0, [sp], #16", "mov x29, xzr", "mov x30, xzr", "blr x1",
